@@ -1,0 +1,30 @@
+{
+  "paper_id": "demo-materials",
+  "objects": [
+    {
+      "id": "Ni-A",
+      "core": {
+        "value": 0.004,
+        "unit": "S/cm"
+      },
+      "evidence": [
+        {
+          "supports": "id",
+          "paper_id": "demo-materials",
+          "path": "input/paper.tex",
+          "start_line": 5,
+          "end_line": 5,
+          "quote": "At room temperature, Ni-A has an ionic conductivity of 0.004 S/cm."
+        },
+        {
+          "supports": "core",
+          "paper_id": "demo-materials",
+          "path": "input/paper.tex",
+          "start_line": 5,
+          "end_line": 5,
+          "quote": "At room temperature, Ni-A has an ionic conductivity of 0.004 S/cm."
+        }
+      ]
+    }
+  ]
+}

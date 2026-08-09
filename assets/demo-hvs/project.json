@@ -1,0 +1,35 @@
+{
+  "project_id": "demo-hvs-catalog",
+  "entity": "An individually named star that the paper finally treats as a gravitationally unbound candidate",
+  "question": "Which individually named stars does the paper finally classify as gravitationally unbound candidates, and what Galactic-rest-frame speed does it report for each?",
+  "inclusion_rules": [
+    "Include a star only when the paper's final scientific treatment explicitly classifies it as gravitationally unbound.",
+    "Require a paper-visible individual identifier and a directly reported Galactic-rest-frame speed."
+  ],
+  "exclusion_rules": [
+    "Exclude stars described only as fast when the paper finds them gravitationally bound.",
+    "Exclude high radial-velocity objects when the paper does not perform or report a Galactic boundness assessment."
+  ],
+  "identity": {
+    "field": "id",
+    "policy": "exact"
+  },
+  "core_field": {
+    "name": "reported_galactic_rest_frame_speed",
+    "description": "The Galactic-rest-frame speed printed by the paper for the included star",
+    "value_type": "number",
+    "unit_required": true
+  },
+  "evidence": {
+    "required": true,
+    "source_kind": "latex_line"
+  },
+  "storage": {
+    "mode": "one-object-per-json",
+    "root": "data/objects"
+  },
+  "benchmark": {
+    "identity_match": "exact",
+    "core_comparison": "strict"
+  }
+}

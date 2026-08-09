@@ -1,0 +1,33 @@
+{
+  "project_id": "replace-me",
+  "entity": "replace-me",
+  "question": "Describe the object-level scientific question.",
+  "inclusion_rules": [
+    "Describe the paper claim that includes an object."
+  ],
+  "exclusion_rules": [
+    "Describe a tempting but scientifically invalid inclusion."
+  ],
+  "identity": {
+    "field": "id",
+    "policy": "exact"
+  },
+  "core_field": {
+    "name": "replace-me",
+    "description": "Describe the single field worth recording first.",
+    "value_type": "string",
+    "unit_required": false
+  },
+  "evidence": {
+    "required": true,
+    "source_kind": "latex_line"
+  },
+  "storage": {
+    "mode": "one-object-per-json",
+    "root": "data/objects"
+  },
+  "benchmark": {
+    "identity_match": "exact",
+    "core_comparison": "strict"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "project_id": "demo-materials-catalog",
+  "entity": "A named experimentally measured solid electrolyte sample",
+  "question": "Which named samples are experimentally measured solid electrolytes with room-temperature ionic conductivity at or above 1e-3 S/cm, and what value is reported?",
+  "inclusion_rules": [
+    "Include a named sample only when the paper reports an experimental room-temperature ionic-conductivity measurement of at least 1e-3 S/cm."
+  ],
+  "exclusion_rules": [
+    "Exclude simulated-only materials without an experimental measurement.",
+    "Exclude measurements below 1e-3 S/cm or made only at elevated temperature."
+  ],
+  "identity": {
+    "field": "id",
+    "policy": "exact"
+  },
+  "core_field": {
+    "name": "reported_room_temperature_ionic_conductivity",
+    "description": "The room-temperature ionic conductivity printed for the included sample",
+    "value_type": "number",
+    "unit_required": true
+  },
+  "evidence": {
+    "required": true,
+    "source_kind": "latex_line"
+  },
+  "storage": {
+    "mode": "one-object-per-json",
+    "root": "data/objects"
+  },
+  "benchmark": {
+    "identity_match": "exact",
+    "core_comparison": "strict"
+  }
+}

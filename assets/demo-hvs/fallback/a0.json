@@ -1,0 +1,20 @@
+{
+  "paper_id": "demo-hvs",
+  "objects": [
+    {
+      "id": "HVS-A",
+      "core": {"value": 820, "unit": "km/s"},
+      "evidence": []
+    },
+    {
+      "id": "Fast-B",
+      "core": {"value": 610, "unit": "km/s"},
+      "evidence": []
+    },
+    {
+      "id": "RV-C",
+      "core": {"value": 700, "unit": "km/s"},
+      "evidence": []
+    }
+  ]
+}
