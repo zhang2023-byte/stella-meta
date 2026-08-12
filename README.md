@@ -6,23 +6,23 @@ Stella Meta is a small, independent meta-teaching skill distilled from the metho
 
 ## Install the skill
 
-For Codex, send this installation prompt first:
+Send your agent this installation prompt first:
 
 ```text
-Use $skill-installer to install the public GitHub repository
-https://github.com/zhang2023-byte/stella-meta as a local skill.
-The skill is at the repository root. Install it with the name stella-meta.
-Stop after installation and tell me when it is available.
+Fetch the skill from https://github.com/zhang2023-byte/stella-meta
+and install it as a local skill named stella-meta.
+The skill is at the repository root. Do not run it yet.
+Tell me when the installation is complete.
 ```
 
-Start a new turn after installation. If the skill does not appear, restart Codex. Then invoke it explicitly:
+After the agent confirms installation, send a second prompt:
 
 ```text
-Use $stella-meta to help me construct a minimal scientific-data harness
+Use the installed stella-meta skill to help me construct a minimal scientific-data harness
 for my own research domain. Start with Stage A only.
 ```
 
-Codex discovers the installed skill from its metadata and loads the full `SKILL.md` when the skill is invoked. For another agent host that supports the [Agent Skills standard](https://agentskills.io), install this repository with that host's skill installer, then invoke `stella-meta` by name.
+This repository follows the [Agent Skills format](https://agentskills.io): `SKILL.md` and all supporting scripts, references, and assets live at the repository root. A compatible agent should use its own local skill installation and discovery mechanism, then invoke `stella-meta` by name.
 
 The skill will guide you through the scientific contract before creating anything. You remain responsible for inclusion rules, exclusion rules, field meanings, literature selection, and other scientific judgments.
 
