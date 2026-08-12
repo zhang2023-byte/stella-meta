@@ -1,24 +1,30 @@
 # Stella Meta
 
-**Give this repository to an agent and build a minimal scientific-data harness for your own research domain, step by step.**
+**Install this repository as a local agent skill, then build a minimal scientific-data harness for your own research domain, step by step.**
 
 Stella Meta is a small, independent meta-teaching skill distilled from the methods developed in [Stella HVS](https://github.com/zhang2023-byte/stella-hvs). It turns a domain expert's scientific question into a traceable, multi-field, AI-ready literature data workflow without depending on the parent repository.
 
-## Start with an agent
+## Install the skill
 
-Send this repository URL to any coding or research agent that can read GitHub and run Python:
-
-<https://github.com/zhang2023-byte/stella-meta>
-
-Then give the agent this prompt:
+For Codex, send this installation prompt first:
 
 ```text
-Open https://github.com/zhang2023-byte/stella-meta and read SKILL.md in full.
-Help me build a minimal scientific-data harness for my own research domain.
-Follow the stage gates exactly, ask one scientific question at a time, and start with Stage A only.
+Use $skill-installer to install the public GitHub repository
+https://github.com/zhang2023-byte/stella-meta as a local skill.
+The skill is at the repository root. Install it with the name stella-meta.
+Stop after installation and tell me when it is available.
 ```
 
-The agent will guide you through the scientific contract before creating anything. You remain responsible for inclusion rules, exclusion rules, field meanings, literature selection, and other scientific judgments.
+Start a new turn after installation. If the skill does not appear, restart Codex. Then invoke it explicitly:
+
+```text
+Use $stella-meta to help me construct a minimal scientific-data harness
+for my own research domain. Start with Stage A only.
+```
+
+Codex discovers the installed skill from its metadata and loads the full `SKILL.md` when the skill is invoked. For another agent host that supports the [Agent Skills standard](https://agentskills.io), install this repository with that host's skill installer, then invoke `stella-meta` by name.
+
+The skill will guide you through the scientific contract before creating anything. You remain responsible for inclusion rules, exclusion rules, field meanings, literature selection, and other scientific judgments.
 
 ## The three stages
 
@@ -42,7 +48,7 @@ Each stage stops at its own boundary. Constructing the harness does not authoriz
 
 The result is intentionally minimal: small enough to inspect, strict enough to reproduce, and structured so that you can expand literature coverage or build a domain benchmark later.
 
-## Local setup
+## Development checkout
 
 ```bash
 git clone https://github.com/zhang2023-byte/stella-meta.git
