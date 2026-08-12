@@ -1,57 +1,52 @@
-# Problem Contract
+# Define the scientific question precisely
 
-Use this reference before creating a schema or writing extraction rules. The
-expert owns every scientific inclusion decision. The agent may expose ambiguity
-and draft wording, but it must not silently resolve the ambiguity.
+Use this page before generating schemas or rules. The expert decides scientific boundaries. The agent identifies ambiguity, organizes the wording, and checks consistency; it must not decide for the expert.
 
-## Human gate
+## Ask one question at a time
 
-Ask one question at a time and record the answer only after the expert confirms
-it.
+1. **Paper record object**: What does one contribution from a paper represent, such as a named object, a sample, or an observation?
+2. **Target question**: What question should these records ultimately answer?
+3. **Inclusion**: What explicit paper statement is required before an object may be included?
+4. **Exclusion**: Which similar objects are most likely to be included by mistake, and why must they be excluded?
+5. **Paper-local identity**: Which verbatim, visible string in the paper distinguishes a record in that paper? It need not be a cross-paper canonical ID.
+6. **Core fields**: Which information is most valuable for each object? Confirm for every field:
+   - a short English `snake_case` name;
+   - a one-sentence meaning;
+   - `string`, `number`, or `boolean` type;
+   - whether a unit is required;
+   - evidence mode: use the default `literal` when the paper should state the value verbatim; use `semantic` when the field is a normalized category mapped from paper language, and have the expert list all `allowed_values`.
+7. **Source evidence**: Which paper lines must directly show object identity and each non-null field?
 
-1. **Entity** — What becomes one object-level JSON record?
-2. **Question** — What claim should the dataset make possible to answer?
-3. **Inclusion** — What exact statement or treatment in the paper is sufficient?
-4. **Exclusion** — What tempting near-match must remain outside the dataset?
-5. **Identity** — What exact paper-visible string identifies one object?
-6. **Core field** — If only one value survives, which one is scientifically useful?
-7. **Evidence** — Which direct LaTeX lines must support identity and value?
+Require at least one core field and impose no fixed maximum. Two to five fields usually work well in a classroom: enough to answer the question while keeping the purpose of every field understandable. Never add a field merely because it is easy to extract.
 
-Summarize the result as `project.json`. Show every inclusion and exclusion rule
-verbatim. Wait for explicit confirmation before running `scripts/init.py`.
+## Minimal record
 
-## Minimum versus trustworthy record
+- The smallest record that expresses the question is `id + fields`.
+- The smallest reviewable record is `id + fields + direct evidence for each`.
+- Every record uses the same field keys; use `null` for values the paper does not report.
 
-- Semantic minimum: `id + core`.
-- Trustworthy minimum: `id + core + direct evidence for both`.
+## Do not confuse extraction with entity resolution
 
-Do not add fields because they are easy to extract. Start with the smallest
-field that changes a scientific decision or enables a useful analysis.
+One-paper extraction asks, “What did this paper report?” Cross-paper entity resolution asks, “Do records from different papers refer to the same scientific object?” These are separate tasks.
 
-## HVS example: what does “fast” mean?
+Write human-approved records to `data/contributions/<paper-id>/` and identify them as `<paper-id>#<local-id>`. Reserve `data/objects/` for an independent object-catalog workflow. The minimal harness does not normalize aliases, match coordinates, crossmatch external catalogs, merge field conflicts, or choose canonical IDs. Even identical local IDs in two papers indicate only a potential duplicate and must not trigger automatic merging.
 
-“High velocity” can denote several non-equivalent populations: a thresholded
-sample, a large radial velocity, a Galactic-rest-frame speed, or a star found
-to be gravitationally unbound under an adopted potential. A threshold must not
-be selected by the agent.
+## Resolve ambiguous concepts
 
-For the bundled lesson, the expert chooses this boundary:
+For words such as “high,” “stable,” “significant,” or “candidate,” do not put their everyday meanings directly into the rules. Ask the expert whether the project means a label printed by the paper, an explicit threshold, a computed result, or a combination of conditions. These definitions are not interchangeable, and the agent must not invent a plausible threshold.
 
-- Include an individually named star only if the paper's final treatment calls
-  it gravitationally unbound.
-- Require a directly reported Galactic-rest-frame speed.
-- Exclude a fast but bound star.
-- Exclude a high radial-velocity object without a boundness reassessment.
+For normalized classifications such as “likely,” “candidate,” or “stable,” also confirm the mapping from paper language to enum values. Represent these fields with `evidence_mode: semantic` and fixed `allowed_values`. Their evidence quotes support the classification; the paper need not print the internal enum label verbatim. Use the default `literal` mode for values, labels, and units printed directly by the paper. Store normalized structure separately from raw LaTeX notation so `km/s`, `\\kms`, and `$-$53.63` are not treated as different facts.
 
-The rule records the paper's claim, not an agent's independent claim about
-physical truth.
+Rewrite every final decision as a checkable statement:
 
-## Contract review checklist
+- what the paper must explicitly say before including an object;
+- which similar object must be excluded;
+- which verbatim string provides paper-local identity;
+- which fields directly answer the target question;
+- which key remains present with `null` when a field is not reported.
 
-- The entity is singular and object-level.
-- Inclusion and exclusion are mutually intelligible.
-- Identity is present in the paper; it is not invented or externally merged.
-- The core field has one meaning, type, and unit policy.
-- Evidence is direct and line-addressable.
-- A second domain expert could apply the same words without asking the agent
-  for hidden conventions.
+These statements define what the contract requires the paper to report; they are not a new scientific judgment by the agent. Keep domain examples separate from the generic contract and read one only when the user explicitly selects it.
+
+## Confirmation gate
+
+Show the complete `project.json` to the expert, including every inclusion rule, exclusion rule, and core field. Run `build_contract.py` only after explicit confirmation. A second domain expert should be able to infer the same record scope from this contract alone.

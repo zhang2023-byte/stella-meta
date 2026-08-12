@@ -1,63 +1,48 @@
-# Layered Benchmark
+# Layered scoring
 
-Expert gold is a scientific judgment, not an agent-generated convenience. A
-real gold file must be authored independently from the paper and kept outside
-the extraction bundle. The bundled synthetic gold exists only to teach the
-mechanics.
+Expert gold is an independent scientific judgment, not an answer copied for convenient scoring. Keep genuine gold outside the extraction bundle and validate it against the evidence schema. Stop scoring if gold is invalid.
 
-## Gold contract
+## L0: Was a reliable artifact returned?
 
-Use the same JSON schema as predictions. Gold must contain direct identity and
-core evidence. Validate gold before comparing a prediction. If gold is invalid,
-fail scoring rather than produce partial numbers.
+Record separately:
 
-## L0: delivery and integrity
+- whether the output file exists;
+- whether it is valid JSON;
+- whether object identity is usable;
+- whether it conforms to the selected schema;
+- when evidence is required, whether direct evidence supports identity and fields;
+- whether input files remain unchanged;
+- `artifact_valid`: whether JSON, identity, schema, paper binding, and input integrity are valid;
+- `evidence_status` / `evidence_complete`: whether evidence is complete, incomplete, or not applicable because the object list is empty;
+- `promotion_ready`: whether both structural and evidence promotion gates are satisfied.
 
-Report these booleans and their error list:
+Preserve every attempt instead of overwriting earlier attempts. Missing output, invalid JSON, evidence errors, and modified input are distinct failures and must not be collapsed into one status.
 
-- output present;
-- valid JSON;
-- usable exact identities;
-- schema valid;
-- evidence valid;
-- input manifest unchanged;
-- final result valid.
+## L1: Were the correct objects found?
 
-Keep `valid_first_pass`, `valid_after_correction`, and `invalid` distinct in
-attempt reports.
+Compare verbatim `id` values only between a prediction and gold for the same paper:
 
-## L1: object identity
+- in both prediction and gold: true positive;
+- in prediction only: false positive;
+- in gold only: false negative.
 
-Compare exact `id` sets only:
+Report precision, recall, and F1. A missing field or incorrect field evidence must not erase a structurally usable correct identity. This keeps object discovery separate from field completion.
 
-- true positive: present in prediction and gold;
-- false positive: prediction only;
-- false negative: gold only;
-- precision, recall, and F1 from those counts.
+Exact-ID matching here scores one-paper extraction; it is not cross-paper entity resolution and cannot determine whether two contributions represent the same scientific object.
 
-An invalid core field or core evidence does not erase an otherwise usable
-identity. Missing output, invalid JSON, invalid identity structure, duplicate
-IDs, or wrong paper binding makes L1 unavailable.
+## L2: Were fields filled correctly?
 
-## L2: core field
+The scoring unit is one non-null core field of one gold object. Compare a field value only when the ID matches and both prediction and gold have acceptable direct evidence for that field.
 
-For gold objects, compare `core` only when the exact ID is matched and both
-gold and prediction have accepted direct core evidence.
+Report overall and per field:
 
-- coverage: compared core rows divided by gold objects;
-- strict agreement: exact JSON-equal core rows divided by compared rows;
-- end-to-end strict: exact matches divided by gold objects.
+- `coverage`: comparable fields / non-null gold fields;
+- `strict_agreement`: exactly equal fields / compared fields;
+- `end_to_end_strict`: exactly equal fields / non-null gold fields;
+- `ai_only_count`: fields that are `null` in gold but non-null in the prediction.
 
-The v0.1 comparator performs no unit conversion, tolerance, alias matching, or
-derived calculation. Adding any of those changes the benchmark semantics and
-requires a newly identified evaluation contract.
+The minimal implementation compares only exact JSON equality of `value` and `unit`. It performs no unit conversion, numeric tolerance, alias matching, or derived calculation. Adding any of these changes benchmark semantics and requires a separately versioned design.
 
-## Interpretation
+## Reporting
 
-Always display L0, L1, and L2 side by side. Do not average them. Do not create
-a single readiness score or automatic pass/fail threshold. A one-paper lesson
-demonstrates method behavior; it does not estimate general model quality.
-
-`scripts/score.py` requires explicit prediction, gold, and output paths and
-refuses overwrite. Optional row-level details must remain under the supplied
-gold directory.
+Always present L0, L1, and L2 side by side. Do not average them, invent an “overall accuracy,” or automatically decide that a dataset is ready for release. One paper describes one run, not general model performance.

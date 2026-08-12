@@ -1,6 +1,0 @@
-{
-  "status": "not_run",
-  "requested_model": "deepseek-v4-flash-0731",
-  "reason": "Generate this A2 result only after an authorized teaching-day availability preflight.",
-  "fallback": "Use assets/demo-hvs/fallback/a2.json as an explicitly synthetic timeout fallback, never as a claimed provider result."
-}

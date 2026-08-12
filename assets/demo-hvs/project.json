@@ -1,35 +1,48 @@
 {
   "project_id": "demo-hvs-catalog",
   "entity": "An individually named star that the paper finally treats as a gravitationally unbound candidate",
-  "question": "Which individually named stars does the paper finally classify as gravitationally unbound candidates, and what Galactic-rest-frame speed does it report for each?",
+  "question": "Which individually named stars does the paper finally classify as gravitationally unbound candidates, and which distance, Galactic-rest-frame velocity, and unbound probability does it report?",
   "inclusion_rules": [
-    "Include a star only when the paper's final scientific treatment explicitly classifies it as gravitationally unbound.",
-    "Require a paper-visible individual identifier and a directly reported Galactic-rest-frame speed."
+    "Include a star only when the paper's final scientific treatment explicitly classifies it as gravitationally unbound."
   ],
   "exclusion_rules": [
     "Exclude stars described only as fast when the paper finds them gravitationally bound.",
-    "Exclude high radial-velocity objects when the paper does not perform or report a Galactic boundness assessment."
+    "Exclude high radial-velocity objects without a Galactic boundness assessment."
   ],
   "identity": {
     "field": "id",
     "policy": "exact"
   },
-  "core_field": {
-    "name": "reported_galactic_rest_frame_speed",
-    "description": "The Galactic-rest-frame speed printed by the paper for the included star",
-    "value_type": "number",
-    "unit_required": true
-  },
+  "core_fields": [
+    {
+      "name": "distance",
+      "description": "The distance printed by the paper for the included star",
+      "value_type": "number",
+      "unit_required": true
+    },
+    {
+      "name": "galactic_rest_frame_velocity",
+      "description": "The Galactic-rest-frame speed printed by the paper",
+      "value_type": "number",
+      "unit_required": true
+    },
+    {
+      "name": "unbound_probability",
+      "description": "The probability of being unbound printed by the paper",
+      "value_type": "number",
+      "unit_required": true
+    }
+  ],
   "evidence": {
-    "required": true,
     "source_kind": "latex_line"
   },
   "storage": {
-    "mode": "one-object-per-json",
-    "root": "data/objects"
+    "mode": "one-paper-contribution-per-json",
+    "root": "data/contributions",
+    "object_catalog_root": "data/objects"
   },
   "benchmark": {
     "identity_match": "exact",
-    "core_comparison": "strict"
+    "field_comparison": "strict"
   }
 }

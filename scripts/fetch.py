@@ -22,21 +22,26 @@ from typing import Any, BinaryIO
 
 from _common import (
     atomic_write_json,
+    canonical_json,
+    is_macos_metadata_path,
     sha256_bytes,
     sha256_file,
     utc_now,
+    utc_path_stamp,
     validate_arxiv_id,
 )
 
 
 API_URL = "https://export.arxiv.org/api/query"
-USER_AGENT = "stella-meta/0.1 (+https://github.com/)"
+USER_AGENT = "stella-meta-teaching-harness/1.0"
 ATOM = "http://www.w3.org/2005/Atom"
 ARXIV = "http://arxiv.org/schemas/atom"
 OPENSEARCH = "http://a9.com/-/spec/opensearch/1.1/"
 DEFAULT_MAX_BYTES = 50 * 1024 * 1024
 DEFAULT_MAX_FILES = 2_000
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DEFAULT_SEARCH_RETRIES = 3
+VERSIONED_ARXIV_ID_RE = re.compile(r"v\d+$")
 
 
 def tag(namespace: str, name: str) -> str:
@@ -107,33 +112,82 @@ def request_bytes(url: str, *, timeout: int, max_bytes: int) -> tuple[bytes, str
     return b"".join(chunks), final_url, content_type
 
 
+def request_search_bytes(
+    url: str,
+    *,
+    timeout: int,
+    retries: int = DEFAULT_SEARCH_RETRIES,
+) -> tuple[bytes, str, str, list[dict[str, Any]]]:
+    attempts = max(1, retries)
+    records: list[dict[str, Any]] = []
+    for attempt in range(1, attempts + 1):
+        try:
+            payload, final_url, content_type = request_bytes(
+                url,
+                timeout=timeout,
+                max_bytes=10 * 1024 * 1024,
+            )
+            records.append(
+                {
+                    "attempt": attempt,
+                    "status": "downloaded",
+                    "final_url": final_url,
+                    "content_type": content_type,
+                }
+            )
+            return payload, final_url, content_type, records
+        except urllib.error.HTTPError as exc:
+            records.append(
+                {
+                    "attempt": attempt,
+                    "status": "failed",
+                    "error": f"HTTP {exc.code}: {exc.reason}",
+                }
+            )
+            if exc.code not in {429, 500, 502, 503, 504} or attempt == attempts:
+                return b"", "", "", records
+        except (OSError, urllib.error.URLError) as exc:
+            records.append(
+                {
+                    "attempt": attempt,
+                    "status": "failed",
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+            )
+            if attempt == attempts:
+                return b"", "", "", records
+        time.sleep(min(2 ** (attempt - 1), 4))
+    raise RuntimeError("unreachable search retry state")
+
+
 def arxiv_search(
     query: str,
     *,
     max_results: int,
-    category: str | None,
-    date_from: str | None,
-    date_to: str | None,
+    categories: list[str],
+    date_from: str,
+    date_to: str,
     timeout: int,
 ) -> dict[str, Any]:
+    started_at = utc_now()
     phrase = query.replace('"', "").strip()
     if not phrase:
         raise ValueError("query must be non-empty")
     if not 1 <= max_results <= 100:
         raise ValueError("max-results must be between 1 and 100")
     terms = [f'all:"{phrase}"']
-    if category:
-        terms.append(f"cat:{category.strip()}")
-    if bool(date_from) != bool(date_to):
-        raise ValueError("date-from and date-to must be provided together")
-    if date_from and date_to:
-        if not DATE_RE.fullmatch(date_from) or not DATE_RE.fullmatch(date_to):
-            raise ValueError("dates must use YYYY-MM-DD")
-        if date_from > date_to:
-            raise ValueError("date-from must not be later than date-to")
-        start = date_from.replace("-", "") + "0000"
-        end = date_to.replace("-", "") + "2359"
-        terms.append(f"submittedDate:[{start} TO {end}]")
+    selected_categories = [item.strip() for item in categories if item.strip()]
+    if not selected_categories:
+        raise ValueError("at least one category is required")
+    if not DATE_RE.fullmatch(date_from) or not DATE_RE.fullmatch(date_to):
+        raise ValueError("dates must use YYYY-MM-DD")
+    if date_from > date_to:
+        raise ValueError("date-from must not be later than date-to")
+    start = date_from.replace("-", "") + "0000"
+    end = date_to.replace("-", "") + "2359"
+    terms.append(f"submittedDate:[{start} TO {end}]")
+    category_query = " OR ".join(f"cat:{category}" for category in selected_categories)
+    terms.append(f"({category_query})")
     params = {
         "search_query": " AND ".join(terms),
         "start": 0,
@@ -142,18 +196,101 @@ def arxiv_search(
         "sortOrder": "descending",
     }
     url = API_URL + "?" + urllib.parse.urlencode(params)
-    payload, final_url, content_type = request_bytes(
-        url, timeout=timeout, max_bytes=10 * 1024 * 1024
-    )
-    parsed = parse_atom(payload)
+    payload, final_url, content_type, attempts = request_search_bytes(url, timeout=timeout)
+    if not payload:
+        error = attempts[-1]["error"] if attempts else "arXiv search failed"
+        return {
+            "schema_version": 2,
+            "status": "failed",
+            "started_at": started_at,
+            "finished_at": utc_now(),
+            "query": query,
+            "categories": selected_categories,
+            "date_from": date_from,
+            "date_to": date_to,
+            "max_results": max_results,
+            "request_url": url,
+            "attempts": attempts,
+            "error": error,
+            "total": 0,
+            "results": [],
+        }
+    try:
+        parsed = parse_atom(payload)
+    except ET.ParseError as exc:
+        return {
+            "schema_version": 2,
+            "status": "failed",
+            "started_at": started_at,
+            "finished_at": utc_now(),
+            "query": query,
+            "categories": selected_categories,
+            "date_from": date_from,
+            "date_to": date_to,
+            "max_results": max_results,
+            "request_url": final_url or url,
+            "content_type": content_type,
+            "attempts": attempts,
+            "error": f"invalid arXiv Atom response: {exc}",
+            "total": 0,
+            "results": [],
+        }
     return {
-        "schema_version": 1,
-        "fetched_at": utc_now(),
+        "schema_version": 2,
+        "status": "success",
+        "started_at": started_at,
+        "finished_at": utc_now(),
         "query": query,
+        "categories": selected_categories,
+        "date_from": date_from,
+        "date_to": date_to,
+        "max_results": max_results,
         "request_url": final_url,
         "content_type": content_type,
+        "attempts": attempts,
         **parsed,
     }
+
+
+def search_log_path(project_root: Path, request_record: dict[str, Any]) -> Path:
+    digest = sha256_bytes(canonical_json(request_record).encode("utf-8"))[:10]
+    return project_root / "logs" / "arxiv-search" / f"{utc_path_stamp()}-{digest}.json"
+
+
+def search_project(
+    project_root: Path,
+    query: str,
+    *,
+    max_results: int,
+    categories: list[str],
+    date_from: str,
+    date_to: str,
+    timeout: int,
+) -> dict[str, Any]:
+    project_root = project_root.expanduser().resolve()
+    if not (project_root / "project.json").is_file():
+        raise ValueError("project-root must contain project.json")
+    request_record = {
+        "query": query,
+        "categories": [item.strip() for item in categories if item.strip()],
+        "date_from": date_from,
+        "date_to": date_to,
+        "max_results": max_results,
+    }
+    log_path = search_log_path(project_root, request_record)
+    if log_path.exists():
+        raise ValueError(f"refusing to overwrite search log: {log_path}")
+    result = arxiv_search(
+        query,
+        max_results=max_results,
+        categories=categories,
+        date_from=date_from,
+        date_to=date_to,
+        timeout=timeout,
+    )
+    result["log_path"] = log_path.relative_to(project_root).as_posix()
+    atomic_write_json(log_path, result)
+    return result
 
 
 def safe_relative_member(name: str) -> Path:
@@ -184,13 +321,17 @@ def copy_stream_limited(source: BinaryIO, destination: BinaryIO, *, limit: int) 
 def extract_tar(archive: Path, destination: Path, *, max_files: int, max_bytes: int) -> list[Path]:
     with tarfile.open(archive, "r:*") as handle:
         members = handle.getmembers()
-        files = [member for member in members if member.isfile()]
-        if len(files) > max_files:
-            raise ValueError(f"archive contains more than {max_files} files")
         for member in members:
-            safe_relative_member(member.name)
+            relative = safe_relative_member(member.name)
             if member.issym() or member.islnk() or member.isdev():
                 raise ValueError(f"archive links/devices are not allowed: {member.name}")
+        files = [
+            member
+            for member in members
+            if member.isfile() and not is_macos_metadata_path(safe_relative_member(member.name))
+        ]
+        if len(files) > max_files:
+            raise ValueError(f"archive contains more than {max_files} files")
         if sum(member.size for member in files) > max_bytes:
             raise ValueError(f"archive expands beyond {max_bytes} bytes")
         extracted: list[Path] = []
@@ -209,18 +350,19 @@ def extract_tar(archive: Path, destination: Path, *, max_files: int, max_bytes: 
 
 def extract_zip(archive: Path, destination: Path, *, max_files: int, max_bytes: int) -> list[Path]:
     with zipfile.ZipFile(archive) as handle:
-        entries = [item for item in handle.infolist() if not item.is_dir()]
-        if len(entries) > max_files:
-            raise ValueError(f"archive contains more than {max_files} files")
-        if sum(item.file_size for item in entries) > max_bytes:
-            raise ValueError(f"archive expands beyond {max_bytes} bytes")
         prepared: list[tuple[zipfile.ZipInfo, Path]] = []
-        for item in entries:
+        for item in handle.infolist():
             relative = safe_relative_member(item.filename)
             file_type = (item.external_attr >> 16) & 0o170000
             if file_type == stat.S_IFLNK:
                 raise ValueError(f"archive links are not allowed: {item.filename}")
+            if item.is_dir() or is_macos_metadata_path(relative):
+                continue
             prepared.append((item, relative))
+        if len(prepared) > max_files:
+            raise ValueError(f"archive contains more than {max_files} files")
+        if sum(item.file_size for item, _ in prepared) > max_bytes:
+            raise ValueError(f"archive expands beyond {max_bytes} bytes")
         extracted: list[Path] = []
         for item, relative in prepared:
             output = destination / relative
@@ -259,26 +401,6 @@ def safe_extract_archive(
     raise ValueError("source response is not a supported tar, zip, gzip, or TeX payload")
 
 
-def copy_fallback(source: Path, destination: Path, *, max_files: int, max_bytes: int) -> list[Path]:
-    source = source.expanduser().resolve()
-    if source.is_file():
-        return safe_extract_archive(source, destination, max_files=max_files, max_bytes=max_bytes)
-    if not source.is_dir():
-        raise ValueError(f"fallback does not exist: {source}")
-    candidates = sorted(path for path in source.rglob("*") if path.is_file())
-    if any(path.is_symlink() for path in source.rglob("*")):
-        raise ValueError("fallback directory may not contain symbolic links")
-    if len(candidates) > max_files or sum(path.stat().st_size for path in candidates) > max_bytes:
-        raise ValueError("fallback directory exceeds extraction limits")
-    outputs: list[Path] = []
-    for path in candidates:
-        output = destination / path.relative_to(source)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, output)
-        outputs.append(output)
-    return outputs
-
-
 def choose_main_tex(files: list[Path]) -> Path | None:
     tex_files = [path for path in files if path.suffix.lower() == ".tex"]
     if not tex_files:
@@ -294,13 +416,13 @@ def fetch_source(
     arxiv_id: str,
     output_dir: Path,
     *,
-    fallback: Path | None,
     timeout: int,
     max_files: int,
     max_bytes: int,
-    offline: bool = False,
 ) -> dict[str, Any]:
     arxiv_id = validate_arxiv_id(arxiv_id)
+    if not VERSIONED_ARXIV_ID_RE.search(arxiv_id):
+        raise ValueError("arxiv-id must include an explicit version such as v1")
     output_dir = output_dir.expanduser().resolve()
     if output_dir.exists() and any(output_dir.iterdir()):
         raise ValueError(f"output directory is not empty: {output_dir}")
@@ -308,22 +430,19 @@ def fetch_source(
     payload: bytes | None = None
     final_url = ""
     content_type = ""
-    if offline and fallback is None:
-        raise ValueError("--offline requires --fallback")
-    if not offline:
-        for index, url in enumerate(
-            (f"https://arxiv.org/e-print/{arxiv_id}", f"https://arxiv.org/src/{arxiv_id}")
-        ):
-            if index:
-                time.sleep(3)
-            try:
-                payload, final_url, content_type = request_bytes(
-                    url, timeout=timeout, max_bytes=max_bytes
-                )
-                attempts.append({"url": url, "status": "downloaded"})
-                break
-            except (OSError, ValueError, urllib.error.URLError) as exc:
-                attempts.append({"url": url, "status": "failed", "error": str(exc)})
+    for index, url in enumerate(
+        (f"https://arxiv.org/e-print/{arxiv_id}", f"https://arxiv.org/src/{arxiv_id}")
+    ):
+        if index:
+            time.sleep(3)
+        try:
+            payload, final_url, content_type = request_bytes(
+                url, timeout=timeout, max_bytes=max_bytes
+            )
+            attempts.append({"url": url, "status": "downloaded"})
+            break
+        except (OSError, ValueError, urllib.error.URLError) as exc:
+            attempts.append({"url": url, "status": "failed", "error": str(exc)})
 
     output_dir.mkdir(parents=True, exist_ok=True)
     source_root = output_dir / "source"
@@ -336,15 +455,8 @@ def fetch_source(
         source_kind = "arxiv"
         package_sha256 = sha256_bytes(payload)
         package_bytes = len(payload)
-    elif fallback is not None:
-        files = copy_fallback(
-            fallback, source_root, max_files=max_files, max_bytes=max_bytes
-        )
-        source_kind = "fallback"
-        package_sha256 = ""
-        package_bytes = sum(path.stat().st_size for path in files)
     else:
-        raise RuntimeError("all arXiv source attempts failed and no fallback was provided")
+        raise RuntimeError("all arXiv source download attempts failed")
 
     main_tex = choose_main_tex(files)
     file_records = [
@@ -354,6 +466,7 @@ def fetch_source(
             "sha256": sha256_file(path),
         }
         for path in sorted(files)
+        if not is_macos_metadata_path(path.relative_to(output_dir))
     ]
     result = {
         "schema_version": 1,
@@ -363,9 +476,7 @@ def fetch_source(
             if re.search(r"v\d+$", arxiv_id)
             else None
         ),
-        "version_resolution": (
-            "explicit" if re.search(r"v\d+$", arxiv_id) else "latest-at-fetch-time"
-        ),
+        "version_resolution": "explicit",
         "fetched_at": utc_now(),
         "source_kind": source_kind,
         "final_url": final_url,
@@ -380,29 +491,58 @@ def fetch_source(
     return result
 
 
+def fetch_source_to_project(
+    project_root: Path,
+    arxiv_id: str,
+    *,
+    timeout: int,
+    max_files: int,
+    max_bytes: int,
+) -> dict[str, Any]:
+    project_root = project_root.expanduser().resolve()
+    if not (project_root / "project.json").is_file():
+        raise ValueError("project-root must contain project.json")
+    validated_id = validate_arxiv_id(arxiv_id)
+    if not VERSIONED_ARXIV_ID_RE.search(validated_id):
+        raise ValueError("arxiv-id must include an explicit version such as v1")
+    output_dir = project_root / "literature" / validated_id
+    result = fetch_source(
+        validated_id,
+        output_dir,
+        timeout=timeout,
+        max_files=max_files,
+        max_bytes=max_bytes,
+    )
+    result["literature_path"] = output_dir.relative_to(project_root).as_posix()
+    return result
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
     search = subparsers.add_parser("search")
+    search.add_argument("--project-root", type=Path, required=True)
     search.add_argument("--query", required=True)
-    search.add_argument("--output", type=Path, required=True)
     search.add_argument("--max-results", type=int, default=5)
-    search.add_argument("--category")
-    search.add_argument("--date-from")
-    search.add_argument("--date-to")
+    search.add_argument(
+        "--category",
+        action="append",
+        required=True,
+        help="arXiv category; repeat the flag to search multiple categories with OR.",
+    )
+    search.add_argument("--date-from", required=True)
+    search.add_argument("--date-to", required=True)
     search.add_argument("--timeout", type=int, default=45)
     source = subparsers.add_parser("source")
-    source.add_argument("--arxiv-id", required=True)
-    source.add_argument("--output-dir", type=Path, required=True)
-    source.add_argument("--fallback", type=Path)
+    source.add_argument("--project-root", type=Path, required=True)
+    source.add_argument(
+        "--arxiv-id",
+        required=True,
+        help="A versioned arXiv ID ending in an explicit vN suffix.",
+    )
     source.add_argument("--timeout", type=int, default=60)
     source.add_argument("--max-files", type=int, default=DEFAULT_MAX_FILES)
     source.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES)
-    source.add_argument(
-        "--offline",
-        action="store_true",
-        help="Skip network access and use --fallback immediately.",
-    )
     return parser
 
 
@@ -410,33 +550,28 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         if args.command == "search":
-            output = args.output.expanduser().resolve()
-            if output.exists():
-                raise ValueError(f"refusing to overwrite: {output}")
-            result = arxiv_search(
+            result = search_project(
+                args.project_root,
                 args.query,
                 max_results=args.max_results,
-                category=args.category,
+                categories=args.category,
                 date_from=args.date_from,
                 date_to=args.date_to,
                 timeout=args.timeout,
             )
-            atomic_write_json(output, result)
         else:
-            result = fetch_source(
+            result = fetch_source_to_project(
+                args.project_root,
                 args.arxiv_id,
-                args.output_dir,
-                fallback=args.fallback,
                 timeout=args.timeout,
                 max_files=args.max_files,
                 max_bytes=args.max_bytes,
-                offline=args.offline,
             )
-    except (OSError, ValueError, RuntimeError, ET.ParseError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         print(json.dumps({"status": "failed", "error": str(exc)}), file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0
+    return 0 if result.get("status", "success") != "failed" else 2
 
 
 if __name__ == "__main__":

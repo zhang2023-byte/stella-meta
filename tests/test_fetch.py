@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import gzip
 import io
+import json
 import tarfile
 import tempfile
 import unittest
+import urllib.error
+import urllib.parse
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from _support import load_script
 
@@ -26,8 +30,8 @@ ATOM_SAMPLE = b"""<?xml version='1.0' encoding='UTF-8'?>
     <published>2024-01-01T00:00:00Z</published>
     <updated>2024-01-02T00:00:00Z</updated>
     <author><name>A. Expert</name></author>
-    <category term='astro-ph.GA'/>
-    <arxiv:primary_category term='astro-ph.GA'/>
+    <category term='cs.AI'/>
+    <arxiv:primary_category term='cs.AI'/>
     <link rel='alternate' href='https://arxiv.org/abs/2401.00001v2'/>
     <link title='pdf' href='https://arxiv.org/pdf/2401.00001v2'/>
   </entry>
@@ -50,7 +54,120 @@ class FetchTest(unittest.TestCase):
         parsed = fetch_script.parse_atom(ATOM_SAMPLE)
         self.assertEqual(parsed["total"], 1)
         self.assertEqual(parsed["results"][0]["arxiv_id"], "2401.00001v2")
-        self.assertEqual(parsed["results"][0]["primary_category"], "astro-ph.GA")
+        self.assertEqual(parsed["results"][0]["primary_category"], "cs.AI")
+
+    def test_search_retries_rate_limit(self) -> None:
+        error = urllib.error.HTTPError("https://example.invalid", 429, "limited", {}, None)
+        response = (ATOM_SAMPLE, "https://example.invalid", "application/atom+xml")
+        with mock.patch.object(fetch_script, "request_bytes", side_effect=[error, response]), mock.patch.object(
+            fetch_script.time, "sleep"
+        ) as sleep:
+            payload, final_url, content_type, attempts = fetch_script.request_search_bytes(
+                "https://example.invalid", timeout=1
+            )
+        self.assertEqual((payload, final_url, content_type), response)
+        self.assertEqual([item["status"] for item in attempts], ["failed", "downloaded"])
+        sleep.assert_called_once_with(1)
+
+    def test_search_retries_read_timeout(self) -> None:
+        response = (ATOM_SAMPLE, "https://example.invalid", "application/atom+xml")
+        with mock.patch.object(
+            fetch_script,
+            "request_bytes",
+            side_effect=[TimeoutError("slow"), response],
+        ), mock.patch.object(fetch_script.time, "sleep") as sleep:
+            payload, final_url, content_type, attempts = fetch_script.request_search_bytes(
+                "https://example.invalid", timeout=1
+            )
+        self.assertEqual((payload, final_url, content_type), response)
+        self.assertEqual([item["status"] for item in attempts], ["failed", "downloaded"])
+        sleep.assert_called_once_with(1)
+
+    def test_search_is_bounded_by_dates_and_or_categories(self) -> None:
+        response = (
+            ATOM_SAMPLE,
+            "https://example.invalid",
+            "application/atom+xml",
+            [{"attempt": 1, "status": "downloaded"}],
+        )
+        with mock.patch.object(fetch_script, "request_search_bytes", return_value=response) as request:
+            result = fetch_script.arxiv_search(
+                "measurement extraction",
+                max_results=5,
+                categories=["cs.AI", "stat.ML"],
+                date_from="2024-01-01",
+                date_to="2024-01-31",
+                timeout=10,
+            )
+        url = request.call_args.args[0]
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["search_query"][0]
+        self.assertEqual(
+            query,
+            'all:"measurement extraction" AND submittedDate:[202401010000 TO 202401312359] '
+            "AND (cat:cs.AI OR cat:stat.ML)",
+        )
+        self.assertEqual(result["categories"], ["cs.AI", "stat.ML"])
+        self.assertEqual(result["status"], "success")
+
+    def test_search_writes_one_non_overwriting_log(self) -> None:
+        response = (
+            ATOM_SAMPLE,
+            "https://example.invalid",
+            "application/atom+xml",
+            [{"attempt": 1, "status": "downloaded"}],
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "project.json").write_text("{}\n", encoding="utf-8")
+            with mock.patch.object(fetch_script, "request_search_bytes", return_value=response), mock.patch.object(
+                fetch_script, "utc_path_stamp", return_value="20260812T010203000000Z"
+            ):
+                result = fetch_script.search_project(
+                    root,
+                    "measurement extraction",
+                    max_results=5,
+                    categories=["cs.AI"],
+                    date_from="2024-01-01",
+                    date_to="2024-01-31",
+                    timeout=1,
+                )
+                with self.assertRaisesRegex(ValueError, "refusing to overwrite search log"):
+                    fetch_script.search_project(
+                        root,
+                        "measurement extraction",
+                        max_results=5,
+                        categories=["cs.AI"],
+                        date_from="2024-01-01",
+                        date_to="2024-01-31",
+                        timeout=1,
+                    )
+            log = root / result["log_path"]
+            self.assertTrue(log.is_file())
+            self.assertEqual(json.loads(log.read_text(encoding="utf-8"))["status"], "success")
+
+    def test_final_search_failure_is_logged(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "project.json").write_text("{}\n", encoding="utf-8")
+            with mock.patch.object(
+                fetch_script,
+                "request_bytes",
+                side_effect=[TimeoutError("slow-1"), TimeoutError("slow-2"), TimeoutError("slow-3")],
+            ), mock.patch.object(fetch_script.time, "sleep"), mock.patch.object(
+                fetch_script, "utc_path_stamp", return_value="20260812T010204000000Z"
+            ):
+                result = fetch_script.search_project(
+                    root,
+                    "measurement extraction",
+                    max_results=5,
+                    categories=["cs.AI"],
+                    date_from="2024-01-01",
+                    date_to="2024-01-31",
+                    timeout=1,
+                )
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(len(result["attempts"]), 3)
+            self.assertTrue((root / result["log_path"]).is_file())
 
     def test_safe_tar_extracts_tex(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -102,24 +219,52 @@ class FetchTest(unittest.TestCase):
                 fetch_script.safe_extract_archive(archive, output)
             self.assertFalse((output / "safe.tex").exists())
 
-    def test_offline_source_records_version_without_network(self) -> None:
+    def test_macos_metadata_is_not_extracted(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            fallback = root / "paper.tex"
-            fallback.write_text("\\documentclass{article}\n", encoding="utf-8")
-            result = fetch_script.fetch_source(
-                "2401.00001v2",
-                root / "cache",
-                fallback=fallback,
-                timeout=1,
-                max_files=10,
-                max_bytes=1024,
-                offline=True,
-            )
-            self.assertEqual(result["source_kind"], "fallback")
+            archive = root / "metadata.zip"
+            with zipfile.ZipFile(archive, "w") as handle:
+                handle.writestr("main.tex", "\\documentclass{article}\n")
+                handle.writestr(".DS_Store", "junk")
+                handle.writestr("__MACOSX/._main.tex", "junk")
+                handle.writestr("figures/._plot.pdf", "junk")
+            files = fetch_script.safe_extract_archive(archive, root / "out")
+            self.assertEqual([path.name for path in files], ["main.tex"])
+            self.assertFalse((root / "out/.DS_Store").exists())
+
+    def test_source_download_records_version_and_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "source.tar.gz"
+            self.make_tar(archive, "main.tex", b"\\documentclass{article}\n")
+            url = "https://arxiv.org/e-print/2401.00001v2"
+            with mock.patch.object(
+                fetch_script,
+                "request_bytes",
+                return_value=(archive.read_bytes(), url, "application/gzip"),
+            ):
+                (root / "project.json").write_text("{}\n", encoding="utf-8")
+                result = fetch_script.fetch_source_to_project(
+                    root,
+                    "2401.00001v2",
+                    timeout=1,
+                    max_files=10,
+                    max_bytes=1024 * 1024,
+                )
+            self.assertEqual(result["source_kind"], "arxiv")
             self.assertEqual(result["requested_version"], 2)
-            self.assertEqual(result["attempts"], [])
-            self.assertTrue((root / "cache/source_manifest.json").is_file())
+            self.assertEqual(result["attempts"], [{"url": url, "status": "downloaded"}])
+            self.assertEqual(result["main_tex"], "source/main.tex")
+            self.assertEqual(result["literature_path"], "literature/2401.00001v2")
+            self.assertTrue((root / "literature/2401.00001v2/source_manifest.json").is_file())
+            with self.assertRaisesRegex(ValueError, "explicit version"):
+                fetch_script.fetch_source_to_project(
+                    root,
+                    "2401.00001",
+                    timeout=1,
+                    max_files=10,
+                    max_bytes=1024 * 1024,
+                )
 
 
 if __name__ == "__main__":

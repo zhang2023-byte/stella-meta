@@ -1,33 +1,28 @@
 {
   "project_id": "replace-me",
-  "entity": "replace-me",
-  "question": "Describe the object-level scientific question.",
+  "entity": "Describe what one JSON record represents.",
+  "question": "Describe the scientific question this dataset should answer.",
   "inclusion_rules": [
     "Describe the paper claim that includes an object."
   ],
   "exclusion_rules": [
-    "Describe a tempting but scientifically invalid inclusion."
+    "Describe a tempting near-match that must stay outside the dataset."
   ],
   "identity": {
     "field": "id",
     "policy": "exact"
   },
-  "core_field": {
-    "name": "replace-me",
-    "description": "Describe the single field worth recording first.",
-    "value_type": "string",
-    "unit_required": false
-  },
+  "core_fields": [],
   "evidence": {
-    "required": true,
     "source_kind": "latex_line"
   },
   "storage": {
-    "mode": "one-object-per-json",
-    "root": "data/objects"
+    "mode": "one-paper-contribution-per-json",
+    "root": "data/contributions",
+    "object_catalog_root": "data/objects"
   },
   "benchmark": {
     "identity_match": "exact",
-    "core_comparison": "strict"
+    "field_comparison": "strict"
   }
 }
