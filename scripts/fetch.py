@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import ipaddress
 import json
 import re
 import shutil
@@ -20,6 +21,13 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
 
+try:
+    from defusedxml.ElementTree import fromstring as safe_xml_fromstring
+except ImportError as exc:  # pragma: no cover
+    raise RuntimeError(
+        "defusedxml is required; install it with `python -m pip install -r requirements.txt`"
+    ) from exc
+
 from _common import (
     atomic_write_json,
     canonical_json,
@@ -34,6 +42,7 @@ from _common import (
 
 API_URL = "https://export.arxiv.org/api/query"
 USER_AGENT = "stella-meta-teaching-harness/1.0"
+ALLOWED_REQUEST_HOSTS = {"arxiv.org", "export.arxiv.org"}
 ATOM = "http://www.w3.org/2005/Atom"
 ARXIV = "http://arxiv.org/schemas/atom"
 OPENSEARCH = "http://a9.com/-/spec/opensearch/1.1/"
@@ -52,8 +61,35 @@ def compact(text: str | None) -> str:
     return " ".join((text or "").split())
 
 
+def validate_request_url(url: str) -> str:
+    split = urllib.parse.urlsplit(url)
+    if split.scheme not in {"http", "https"}:
+        raise ValueError(f"request URL must use http or https: {url!r}")
+    host = (split.hostname or "").lower().rstrip(".")
+    if not host:
+        raise ValueError(f"request URL has no host: {url!r}")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None and not address.is_global:
+        raise ValueError(f"request URL host is a loopback, private, or reserved address: {host!r}")
+    if host not in ALLOWED_REQUEST_HOSTS:
+        raise ValueError(f"request URL host is outside the arXiv allowlist: {host!r}")
+    return url
+
+
+class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validate_request_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+OPENER = urllib.request.build_opener(ValidatingRedirectHandler)
+
+
 def parse_atom(payload: bytes) -> dict[str, Any]:
-    root = ET.fromstring(payload)
+    root = safe_xml_fromstring(payload)
     results: list[dict[str, Any]] = []
     for entry in root.findall(tag(ATOM, "entry")):
         entry_id = compact(entry.findtext(tag(ATOM, "id"))).rsplit("/", 1)[-1]
@@ -95,9 +131,11 @@ def parse_atom(payload: bytes) -> dict[str, Any]:
 
 
 def request_bytes(url: str, *, timeout: int, max_bytes: int) -> tuple[bytes, str, str]:
+    validate_request_url(url)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with OPENER.open(request, timeout=timeout) as response:
         final_url = response.geturl()
+        validate_request_url(final_url)
         content_type = response.headers.get("Content-Type", "")
         chunks: list[bytes] = []
         size = 0
@@ -217,7 +255,7 @@ def arxiv_search(
         }
     try:
         parsed = parse_atom(payload)
-    except ET.ParseError as exc:
+    except (ET.ParseError, ValueError) as exc:
         return {
             "schema_version": 2,
             "status": "failed",

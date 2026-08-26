@@ -56,6 +56,34 @@ class FetchTest(unittest.TestCase):
         self.assertEqual(parsed["results"][0]["arxiv_id"], "2401.00001v2")
         self.assertEqual(parsed["results"][0]["primary_category"], "cs.AI")
 
+    def test_parse_atom_rejects_doctype_and_entity_declarations(self) -> None:
+        evil = (
+            b"<?xml version='1.0'?>\n"
+            b"<!DOCTYPE feed [<!ENTITY xxe 'expanded-bomb'>]>\n"
+            b"<feed>&xxe;</feed>"
+        )
+        with self.assertRaisesRegex(ValueError, "(?i)doctype|forbidden"):
+            fetch_script.parse_atom(evil)
+
+    def test_request_urls_must_be_public_arxiv_hosts(self) -> None:
+        for url in (
+            "https://arxiv.org/e-print/2401.00001v2",
+            "https://export.arxiv.org/api/query?search_query=all:x",
+        ):
+            self.assertEqual(fetch_script.validate_request_url(url), url)
+        for url in (
+            "http://localhost/e-print/2401.00001v2",
+            "http://127.0.0.1/e-print/2401.00001v2",
+            "http://[::1]/api/query",
+            "http://10.0.0.5/e-print/2401.00001v2",
+            "http://192.168.1.4/e-print/2401.00001v2",
+            "http://169.254.169.254/latest/meta-data",
+            "file:///etc/passwd",
+            "https://evil.example.example/e-print/2401.00001v2",
+        ):
+            with self.subTest(url=url), self.assertRaisesRegex(ValueError, "request URL"):
+                fetch_script.validate_request_url(url)
+
     def test_search_retries_rate_limit(self) -> None:
         error = urllib.error.HTTPError("https://example.invalid", 429, "limited", {}, None)
         response = (ATOM_SAMPLE, "https://example.invalid", "application/atom+xml")
