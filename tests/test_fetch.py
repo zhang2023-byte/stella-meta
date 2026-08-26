@@ -95,7 +95,7 @@ class FetchTest(unittest.TestCase):
             )
         self.assertEqual((payload, final_url, content_type), response)
         self.assertEqual([item["status"] for item in attempts], ["failed", "downloaded"])
-        sleep.assert_called_once_with(1)
+        sleep.assert_called_once_with(3)
 
     def test_search_retries_read_timeout(self) -> None:
         response = (ATOM_SAMPLE, "https://example.invalid", "application/atom+xml")
@@ -109,7 +109,7 @@ class FetchTest(unittest.TestCase):
             )
         self.assertEqual((payload, final_url, content_type), response)
         self.assertEqual([item["status"] for item in attempts], ["failed", "downloaded"])
-        sleep.assert_called_once_with(1)
+        sleep.assert_called_once_with(3)
 
     def test_search_is_bounded_by_dates_and_or_categories(self) -> None:
         response = (
@@ -293,6 +293,134 @@ class FetchTest(unittest.TestCase):
                     max_files=10,
                     max_bytes=1024 * 1024,
                 )
+
+    def test_source_retries_rate_limit_then_succeeds(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "source.tar.gz"
+            self.make_tar(archive, "main.tex", b"\\documentclass{article}\n")
+            url = "https://arxiv.org/e-print/2401.00001v2"
+            error = urllib.error.HTTPError(url, 429, "limited", {}, None)
+            response = (archive.read_bytes(), url, "application/gzip")
+            with mock.patch.object(
+                fetch_script,
+                "request_bytes",
+                side_effect=[error, response],
+            ), mock.patch.object(fetch_script.time, "sleep") as sleep:
+                result = fetch_script.fetch_source(
+                    "2401.00001v2",
+                    Path(temporary) / "literature" / "2401.00001v2",
+                    timeout=1,
+                    max_files=10,
+                    max_bytes=1024 * 1024,
+                )
+            self.assertEqual(
+                result["attempts"],
+                [
+                    {"url": url, "status": "failed", "error": "HTTP 429: limited"},
+                    {"url": url, "status": "downloaded"},
+                ],
+            )
+            sleep.assert_called_once_with(3)
+
+    def test_source_falls_back_to_src_url_after_retries(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "source.tar.gz"
+            self.make_tar(archive, "main.tex", b"\\documentclass{article}\n")
+            e_print = "https://arxiv.org/e-print/2401.00001v2"
+            src = "https://arxiv.org/src/2401.00001v2"
+            with mock.patch.object(
+                fetch_script,
+                "request_bytes",
+                side_effect=[
+                    TimeoutError("slow-1"),
+                    TimeoutError("slow-2"),
+                    TimeoutError("slow-3"),
+                    (archive.read_bytes(), src, "application/gzip"),
+                ],
+            ), mock.patch.object(fetch_script.time, "sleep") as sleep:
+                result = fetch_script.fetch_source(
+                    "2401.00001v2",
+                    Path(temporary) / "literature" / "2401.00001v2",
+                    timeout=1,
+                    max_files=10,
+                    max_bytes=1024 * 1024,
+                )
+            self.assertEqual(
+                [(item["url"], item["status"]) for item in result["attempts"]],
+                [(e_print, "failed")] * 3 + [(src, "downloaded")],
+            )
+            self.assertEqual(
+                [call.args[0] for call in sleep.call_args_list],
+                [3, 6, 3.0],
+            )
+
+    def test_source_gives_up_after_all_retries(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "literature" / "2401.00001v2"
+            with mock.patch.object(
+                fetch_script,
+                "request_bytes",
+                side_effect=TimeoutError("slow"),
+            ), mock.patch.object(fetch_script.time, "sleep"):
+                with self.assertRaisesRegex(RuntimeError, "all arXiv source download attempts failed"):
+                    fetch_script.fetch_source(
+                        "2401.00001v2",
+                        output,
+                        timeout=1,
+                        max_files=10,
+                        max_bytes=1024 * 1024,
+                    )
+            self.assertFalse(output.exists())
+
+    def test_source_oversize_package_is_not_retried(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            with mock.patch.object(
+                fetch_script,
+                "request_bytes",
+                side_effect=ValueError("download exceeds maximum size of 4 bytes"),
+            ) as request, mock.patch.object(fetch_script.time, "sleep") as sleep:
+                with self.assertRaisesRegex(ValueError, "exceeds maximum size"):
+                    fetch_script.fetch_source(
+                        "2401.00001v2",
+                        Path(temporary) / "literature" / "2401.00001v2",
+                        timeout=1,
+                        max_files=10,
+                        max_bytes=4,
+                    )
+            request.assert_called_once()
+            sleep.assert_not_called()
+
+    def test_consecutive_downloads_wait_for_the_pacing_slot(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "project.json").write_text("{}\n", encoding="utf-8")
+            archive = root / "source.tar.gz"
+            self.make_tar(archive, "main.tex", b"\\documentclass{article}\n")
+            url = "https://arxiv.org/e-print/2401.00001v2"
+            sleeps: list[float] = []
+            with mock.patch.object(
+                fetch_script,
+                "request_bytes",
+                return_value=(archive.read_bytes(), url, "application/gzip"),
+            ), mock.patch.object(
+                fetch_script.time, "time", return_value=1000.0
+            ), mock.patch.object(
+                fetch_script.time, "sleep", side_effect=sleeps.append
+            ):
+                fetch_script.fetch_source_to_project(
+                    root, "2401.00001v2", timeout=1, max_files=10, max_bytes=1024 * 1024
+                )
+                self.assertEqual(sleeps, [])
+                fetch_script.fetch_source_to_project(
+                    root, "2401.00002v2", timeout=1, max_files=10, max_bytes=1024 * 1024
+                )
+            self.assertEqual(sleeps, [3.0])
+            state = json.loads(
+                (root / "logs" / ".arxiv-pacing.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(state["last_request_started_at"], 1000.0)
 
 
 if __name__ == "__main__":

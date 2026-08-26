@@ -116,7 +116,7 @@ Briefly show titles, versioned arXiv IDs, and relevance rationales. The agent ma
 
 ### Acquisition step 3: Archive confirmed papers
 
-Run the confirmed papers serially, one command at a time; never run several `fetch.py source` commands in parallel. Keep one confirmed batch to at most five papers. If the user filters more papers than that, rank them by relevance using the search metadata, propose the five most important as the first batch, and keep the rest for a later explicit batch; explain that small serial batches respect arXiv's request-rate etiquette of no more than one request every three seconds.
+Run the confirmed papers serially, one command at a time; never run several `fetch.py source` commands in parallel. Keep one confirmed batch to at most five papers. If the user filters more papers than that, rank them by relevance using the search metadata, propose the five most important as the first batch, and keep the rest for a later explicit batch; explain that small serial batches respect arXiv's request-rate etiquette of no more than one request every three seconds. The script enforces this etiquette itself, pacing every search and download request at least three seconds apart and retrying rate-limit responses with growing delays.
 
 For each confirmed paper, run:
 

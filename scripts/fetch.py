@@ -19,7 +19,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path, PurePosixPath
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Callable
 
 try:
     from defusedxml.ElementTree import fromstring as safe_xml_fromstring
@@ -43,6 +43,8 @@ from _common import (
 API_URL = "https://export.arxiv.org/api/query"
 USER_AGENT = "stella-meta-teaching-harness/1.0"
 ALLOWED_REQUEST_HOSTS = {"arxiv.org", "export.arxiv.org"}
+PACING_STATE_NAME = ".arxiv-pacing.json"
+DEFAULT_REQUEST_INTERVAL_SECONDS = 3.0
 ATOM = "http://www.w3.org/2005/Atom"
 ARXIV = "http://arxiv.org/schemas/atom"
 OPENSEARCH = "http://a9.com/-/spec/opensearch/1.1/"
@@ -50,6 +52,8 @@ DEFAULT_MAX_BYTES = 50 * 1024 * 1024
 DEFAULT_MAX_FILES = 2_000
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DEFAULT_SEARCH_RETRIES = 3
+DEFAULT_SOURCE_RETRIES = 3
+RETRYABLE_HTTP_STATUS = {429, 500, 502, 503, 504}
 VERSIONED_ARXIV_ID_RE = re.compile(r"v\d+$")
 
 
@@ -150,6 +154,32 @@ def request_bytes(url: str, *, timeout: int, max_bytes: int) -> tuple[bytes, str
     return b"".join(chunks), final_url, content_type
 
 
+def is_retryable_http_error(exc: urllib.error.HTTPError) -> bool:
+    return exc.code in RETRYABLE_HTTP_STATUS
+
+
+def retry_delay(attempt: int) -> float:
+    return min(3 * 2 ** (attempt - 1), 12)
+
+
+def pace_arxiv_requests(state_path: Path, *, interval: float = DEFAULT_REQUEST_INTERVAL_SECONDS) -> None:
+    """Cooperatively keep arXiv requests at least `interval` seconds apart across invocations."""
+    last: float | None = None
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        last = float(state["last_request_started_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        last = None
+    current = time.time()
+    if last is not None:
+        remaining = interval - (current - last)
+        if remaining > 0:
+            time.sleep(remaining)
+            current = time.time()
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(state_path, {"last_request_started_at": current})
+
+
 def request_search_bytes(
     url: str,
     *,
@@ -182,7 +212,7 @@ def request_search_bytes(
                     "error": f"HTTP {exc.code}: {exc.reason}",
                 }
             )
-            if exc.code not in {429, 500, 502, 503, 504} or attempt == attempts:
+            if not is_retryable_http_error(exc) or attempt == attempts:
                 return b"", "", "", records
         except (OSError, urllib.error.URLError) as exc:
             records.append(
@@ -194,8 +224,45 @@ def request_search_bytes(
             )
             if attempt == attempts:
                 return b"", "", "", records
-        time.sleep(min(2 ** (attempt - 1), 4))
+        time.sleep(retry_delay(attempt))
     raise RuntimeError("unreachable search retry state")
+
+
+def request_source_bytes(
+    url: str,
+    *,
+    timeout: int,
+    max_bytes: int,
+    retries: int = DEFAULT_SOURCE_RETRIES,
+    pace: Callable[[], None] | None = None,
+) -> tuple[bytes | None, str, str, list[dict[str, str]]]:
+    attempts = max(1, retries)
+    records: list[dict[str, str]] = []
+    for attempt in range(1, attempts + 1):
+        if pace is not None:
+            pace()
+        try:
+            payload, final_url, content_type = request_bytes(
+                url,
+                timeout=timeout,
+                max_bytes=max_bytes,
+            )
+            records.append({"url": url, "status": "downloaded"})
+            return payload, final_url, content_type, records
+        except urllib.error.HTTPError as exc:
+            records.append(
+                {"url": url, "status": "failed", "error": f"HTTP {exc.code}: {exc.reason}"}
+            )
+            if not is_retryable_http_error(exc) or attempt == attempts:
+                return None, "", "", records
+        except (OSError, urllib.error.URLError) as exc:
+            records.append(
+                {"url": url, "status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+            )
+            if attempt == attempts:
+                return None, "", "", records
+        time.sleep(retry_delay(attempt))
+    raise RuntimeError("unreachable source retry state")
 
 
 def arxiv_search(
@@ -318,6 +385,7 @@ def search_project(
     log_path = search_log_path(project_root, request_record)
     if log_path.exists():
         raise ValueError(f"refusing to overwrite search log: {log_path}")
+    pace_arxiv_requests(project_root / "logs" / PACING_STATE_NAME)
     result = arxiv_search(
         query,
         max_results=max_results,
@@ -457,6 +525,8 @@ def fetch_source(
     timeout: int,
     max_files: int,
     max_bytes: int,
+    retries: int = DEFAULT_SOURCE_RETRIES,
+    pace: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     arxiv_id = validate_arxiv_id(arxiv_id)
     if not VERSIONED_ARXIV_ID_RE.search(arxiv_id):
@@ -471,30 +541,31 @@ def fetch_source(
     for index, url in enumerate(
         (f"https://arxiv.org/e-print/{arxiv_id}", f"https://arxiv.org/src/{arxiv_id}")
     ):
-        if index:
-            time.sleep(3)
-        try:
-            payload, final_url, content_type = request_bytes(
-                url, timeout=timeout, max_bytes=max_bytes
-            )
-            attempts.append({"url": url, "status": "downloaded"})
+        if pace is None and index:
+            time.sleep(DEFAULT_REQUEST_INTERVAL_SECONDS)
+        payload, final_url, content_type, url_attempts = request_source_bytes(
+            url,
+            timeout=timeout,
+            max_bytes=max_bytes,
+            retries=retries,
+            pace=pace,
+        )
+        attempts.extend(url_attempts)
+        if payload is not None:
             break
-        except (OSError, ValueError, urllib.error.URLError) as exc:
-            attempts.append({"url": url, "status": "failed", "error": str(exc)})
+    if payload is None:
+        raise RuntimeError("all arXiv source download attempts failed")
 
     output_dir.mkdir(parents=True, exist_ok=True)
     source_root = output_dir / "source"
-    if payload is not None:
-        archive = output_dir / "source-package.bin"
-        archive.write_bytes(payload)
-        files = safe_extract_archive(
-            archive, source_root, max_files=max_files, max_bytes=max_bytes
-        )
-        source_kind = "arxiv"
-        package_sha256 = sha256_bytes(payload)
-        package_bytes = len(payload)
-    else:
-        raise RuntimeError("all arXiv source download attempts failed")
+    archive = output_dir / "source-package.bin"
+    archive.write_bytes(payload)
+    files = safe_extract_archive(
+        archive, source_root, max_files=max_files, max_bytes=max_bytes
+    )
+    source_kind = "arxiv"
+    package_sha256 = sha256_bytes(payload)
+    package_bytes = len(payload)
 
     main_tex = choose_main_tex(files)
     file_records = [
@@ -536,6 +607,7 @@ def fetch_source_to_project(
     timeout: int,
     max_files: int,
     max_bytes: int,
+    retries: int = DEFAULT_SOURCE_RETRIES,
 ) -> dict[str, Any]:
     project_root = project_root.expanduser().resolve()
     if not (project_root / "project.json").is_file():
@@ -544,12 +616,18 @@ def fetch_source_to_project(
     if not VERSIONED_ARXIV_ID_RE.search(validated_id):
         raise ValueError("arxiv-id must include an explicit version such as v1")
     output_dir = project_root / "literature" / validated_id
+
+    def pace() -> None:
+        pace_arxiv_requests(project_root / "logs" / PACING_STATE_NAME)
+
     result = fetch_source(
         validated_id,
         output_dir,
         timeout=timeout,
         max_files=max_files,
         max_bytes=max_bytes,
+        retries=retries,
+        pace=pace,
     )
     result["literature_path"] = output_dir.relative_to(project_root).as_posix()
     return result
