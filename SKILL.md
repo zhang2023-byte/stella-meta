@@ -116,6 +116,8 @@ Briefly show titles, versioned arXiv IDs, and relevance rationales. The agent ma
 
 ### Acquisition step 3: Archive confirmed papers
 
+Run the confirmed papers serially, one command at a time; never run several `fetch.py source` commands in parallel. Keep one confirmed batch to at most five papers. If the user filters more papers than that, rank them by relevance using the search metadata, propose the five most important as the first batch, and keep the rest for a later explicit batch; explain that small serial batches respect arXiv's request-rate etiquette of no more than one request every three seconds.
+
 For each confirmed paper, run:
 
 ```bash
@@ -123,6 +125,8 @@ python /absolute/path/to/domain-harness/scripts/fetch.py source \
   --project-root /absolute/path/to/domain-harness \
   --arxiv-id <confirmed-versioned-arxiv-id>
 ```
+
+If a download fails, show the failed paper and its error, continue with the other confirmed papers, and offer to retry the failure in a later batch instead of immediately rerunning it.
 
 Write each paper to `literature/<versioned-arxiv-id>/`. Inspect the version, main TeX file, file list, and hashes in `source_manifest.json`. Do not create a run or launch a subagent.
 
@@ -158,7 +162,7 @@ The `basic` profile allows one submission. The `evidence` profile allows an init
 
 ### Extraction step 3: Launch fresh subagents concurrently
 
-Launch one fresh subagent per prepared run and send that run's complete `launch_prompt.md` verbatim as its prompt. Start independent runs concurrently up to the available subagent limit. If the batch is larger than that limit, keep the remaining runs in a queue and launch the next one whenever a slot becomes free.
+Launch one fresh subagent per prepared run and send that run's complete `launch_prompt.md` verbatim as its prompt. Keep at most three subagents in flight at any moment; extraction runs and evidence repairs share this budget. Send no more than three Agent calls in one message, and keep the remaining runs in a queue, launching the next one whenever a slot becomes free. Launching too many subagents at once can stall the host harness, so queueing is required behavior, not a fallback.
 
 Add no preface, scientific rules, search conversation, contract discussion, other papers, gold data, prior predictions, or scores. Each subagent reads only its own bundle and writes its own `output/prediction.json`. Do not automatically repeat a run, switch model combinations, or create experimental groups.
 
@@ -171,7 +175,7 @@ python /absolute/path/to/domain-harness/scripts/check.py \
 
 Validate completed runs independently as they finish; do not wait for the entire batch before starting validation. Report `artifact_valid`, `evidence_status`, `evidence_complete`, and `promotion_ready` separately for every paper. In the evidence profile, every `quote` must exactly match the cited source lines, including case, punctuation, whitespace, line breaks, and LaTeX commands. An empty object result has evidence status `not_applicable_empty`; never describe it as having passed evidence-quality review.
 
-If `repair.available` is `true`, send the complete contents of `repair_prompt.md` verbatim to the same subagent, allow it to overwrite `output/prediction.json`, then run `check.py` once more. Multiple eligible repairs may proceed concurrently, each in its original subagent. Repair may modify only evidence arrays listed in `repair.allowed_paths`. The validator rejects drift in objects, IDs, field values, units, scientific classifications, or unrelated evidence. Revalidating the same prediction hash returns the existing report without consuming an attempt.
+If `repair.available` is `true`, send the complete contents of `repair_prompt.md` verbatim to the same subagent, allow it to overwrite `output/prediction.json`, then run `check.py` once more. Eligible repairs may proceed concurrently, each in its original subagent, within the same three-subagent budget. Repair may modify only evidence arrays listed in `repair.allowed_paths`. The validator rejects drift in objects, IDs, field values, units, scientific classifications, or unrelated evidence. Revalidating the same prediction hash returns the existing report without consuming an attempt.
 
 If the error concerns the schema, input integrity, or scientific contract, or if `repair.available` is `false`, record that run as failed and continue processing the other runs. Do not rewrite prompts at runtime, change scientific rules, or create a third attempt.
 
@@ -221,7 +225,7 @@ These are invitations, not actions. Do not search, merge, annotate gold, score, 
 - `.DS_Store`, `__MACOSX/`, and `._*` are not paper inputs. Continue to report other unknown files as errors.
 - The target repository must not import or depend on production Stella.
 - Ask again before creating a remote GitHub repository or pushing.
-- Use only available subagent capacity and queue excess papers; never weaken one-paper isolation to increase parallelism. Escalate formal blind tests, classroom controlled experiments, and complex unit comparison to a full workflow.
+- Download confirmed papers serially in batches of at most five; never parallelize arXiv downloads. Keep at most three subagents in flight and queue excess papers; never weaken one-paper isolation to increase parallelism. Escalate formal blind tests, classroom controlled experiments, and complex unit comparison to a full workflow.
 
 ## Optional classroom case
 
