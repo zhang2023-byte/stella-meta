@@ -58,13 +58,13 @@ def rendered_prompts(
     bundle: Path,
 ) -> tuple[str, str, str]:
     prompt_root = project_root / "prompts"
-    field_names = "、".join(f"`{field['name']}`" for field in project["core_fields"])
+    quantity_names = "、".join(f"`{quantity['name']}`" for quantity in project["quantities"])
     task = render_template(
         prompt_root / f"extract.{profile}.md",
         {
             "PAPER_ID": paper_id,
             "QUESTION": project["question"],
-            "FIELD_NAMES": field_names,
+            "QUANTITY_NAMES": quantity_names,
         },
     )
     launch = render_template(
@@ -90,7 +90,7 @@ def bundle_manifest(bundle: Path) -> dict[str, Any]:
         relative = path.relative_to(bundle).as_posix()
         if relative.startswith(("output/", "attempts/")):
             continue
-        if any(token in relative.lower() for token in ("gold", "score", "prediction")):
+        if any(token in relative.lower() for token in ("gold", "score", "prediction", "extraction")):
             raise ValueError(f"forbidden bundle input path: {relative}")
         files.append(
             {
@@ -105,7 +105,7 @@ def bundle_manifest(bundle: Path) -> dict[str, Any]:
         "files": files,
         "excluded": [
             "expert gold",
-            "prior predictions",
+            "prior extractions",
             "score details",
             "other papers",
             "earlier conversations",
@@ -275,7 +275,7 @@ def prepare_bundle(
             "project_id": project["project_id"],
             "paper_id": paper_id,
             "profile": profile,
-            "output": "output/prediction.json",
+            "output": "output/extraction.json",
             "max_attempts": max_attempts,
             "runtime": runtime_record,
             "created_at": utc_now(),

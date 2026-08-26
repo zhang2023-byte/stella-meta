@@ -12,7 +12,7 @@ from typing import Any
 
 
 PROJECT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
-FIELD_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+QUANTITY_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 ARXIV_ID_RE = re.compile(r"^(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?$")
 PLACEHOLDER_RE = re.compile(
     r"\breplace[-_ ]?me\b|^\s*describe(?:\s+(?:the|a|an|your)\b|\s*$)",
@@ -90,12 +90,12 @@ def require_string_list(value: Any, label: str, *, allow_empty: bool = False) ->
     return [require_text(item, f"{label}[{index}]") for index, item in enumerate(value)]
 
 
-def core_field_map(project: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {field["name"]: field for field in project["core_fields"]}
+def quantity_map(project: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {quantity["name"]: quantity for quantity in project["quantities"]}
 
 
-def field_evidence_mode(field: dict[str, Any]) -> str:
-    return str(field.get("evidence_mode") or "literal")
+def quantity_evidence_mode(quantity: dict[str, Any]) -> str:
+    return str(quantity.get("evidence_mode") or "literal")
 
 
 def validate_project(project: Any) -> dict[str, Any]:
@@ -109,44 +109,46 @@ def validate_project(project: Any) -> dict[str, Any]:
     require_string_list(project.get("inclusion_rules"), "inclusion_rules")
     require_string_list(project.get("exclusion_rules"), "exclusion_rules", allow_empty=True)
 
-    if project.get("identity") != {"field": "id", "policy": "exact"}:
-        raise ValueError('identity must equal {"field": "id", "policy": "exact"}')
-    fields = project.get("core_fields")
-    if not isinstance(fields, list) or not fields:
-        raise ValueError("core_fields must be a non-empty list")
+    if project.get("identity") != {"policy": "exact"}:
+        raise ValueError('identity must equal {"policy": "exact"}')
+    if "core_fields" in project or "core_field" in project:
+        raise ValueError("core_fields is no longer supported; use quantities")
+    quantities = project.get("quantities")
+    if not isinstance(quantities, list) or not quantities:
+        raise ValueError("quantities must be a non-empty list")
     names: list[str] = []
-    for index, field in enumerate(fields):
-        label = f"core_fields[{index}]"
-        if not isinstance(field, dict):
+    for index, quantity in enumerate(quantities):
+        label = f"quantities[{index}]"
+        if not isinstance(quantity, dict):
             raise ValueError(f"{label} must be an object")
-        name = require_text(field.get("name"), f"{label}.name")
-        if not FIELD_NAME_RE.fullmatch(name):
+        name = require_text(quantity.get("name"), f"{label}.name")
+        if not QUANTITY_NAME_RE.fullmatch(name):
             raise ValueError(f"{label}.name must be lowercase snake_case")
         names.append(name)
-        require_text(field.get("description"), f"{label}.description")
-        if field.get("value_type") not in {"string", "number", "boolean"}:
-            raise ValueError(f"{label}.value_type must be string, number, or boolean")
-        if not isinstance(field.get("unit_required"), bool):
+        require_text(quantity.get("description"), f"{label}.description")
+        if quantity.get("type") not in {"string", "number", "boolean"}:
+            raise ValueError(f"{label}.type must be string, number, or boolean")
+        if not isinstance(quantity.get("unit_required"), bool):
             raise ValueError(f"{label}.unit_required must be boolean")
-        evidence_mode = field_evidence_mode(field)
+        evidence_mode = quantity_evidence_mode(quantity)
         if evidence_mode not in {"literal", "semantic"}:
             raise ValueError(f"{label}.evidence_mode must be literal or semantic")
-        allowed_values = field.get("allowed_values")
+        allowed_values = quantity.get("allowed_values")
         if allowed_values is not None:
             allowed_values = require_string_list(allowed_values, f"{label}.allowed_values")
             if len(allowed_values) != len(set(allowed_values)):
                 raise ValueError(f"{label}.allowed_values must be unique")
-            if field["value_type"] != "string":
-                raise ValueError(f"{label}.allowed_values requires value_type string")
+            if quantity["type"] != "string":
+                raise ValueError(f"{label}.allowed_values requires type string")
         if evidence_mode == "semantic":
-            if field["value_type"] != "string":
-                raise ValueError(f"{label}.semantic evidence requires value_type string")
-            if field["unit_required"]:
+            if quantity["type"] != "string":
+                raise ValueError(f"{label}.semantic evidence requires type string")
+            if quantity["unit_required"]:
                 raise ValueError(f"{label}.semantic evidence cannot require a unit")
             if not allowed_values:
                 raise ValueError(f"{label}.semantic evidence requires allowed_values")
     if len(names) != len(set(names)):
-        raise ValueError("core field names must be unique")
+        raise ValueError("quantity names must be unique")
 
     if project.get("evidence") != {"source_kind": "latex_line"}:
         raise ValueError('evidence must equal {"source_kind": "latex_line"}')
@@ -162,14 +164,12 @@ def validate_project(project: Any) -> dict[str, Any]:
         )
     if project.get("benchmark") != {
         "identity_match": "exact",
-        "field_comparison": "strict",
+        "quantity_comparison": "strict",
     }:
         raise ValueError(
             'benchmark must equal {"identity_match": "exact", '
-            '"field_comparison": "strict"}'
+            '"quantity_comparison": "strict"}'
         )
-    if "core_field" in project:
-        raise ValueError("core_field is no longer supported; use core_fields")
     return project
 
 
@@ -253,21 +253,21 @@ def semantic_evidence_schema() -> dict[str, Any]:
     }
 
 
-def field_value_schema(field: dict[str, Any], *, profile: str) -> dict[str, Any]:
+def quantity_value_schema(quantity: dict[str, Any], *, profile: str) -> dict[str, Any]:
     required = ["value"]
-    if field["unit_required"]:
+    if quantity["unit_required"]:
         required.append("unit")
     if profile == "evidence":
         required.append("evidence")
-    value_schema: dict[str, Any] = {"type": field["value_type"]}
-    if field["value_type"] == "string":
+    value_schema: dict[str, Any] = {"type": quantity["type"]}
+    if quantity["type"] == "string":
         value_schema["minLength"] = 1
-    if field.get("allowed_values") is not None:
-        value_schema["enum"] = list(field["allowed_values"])
+    if quantity.get("allowed_values") is not None:
+        value_schema["enum"] = list(quantity["allowed_values"])
     evidence_item_schema = (
         semantic_evidence_schema()
-        if field_evidence_mode(field) == "semantic"
-        else literal_evidence_schema(unit_required=field["unit_required"])
+        if quantity_evidence_mode(quantity) == "semantic"
+        else literal_evidence_schema(unit_required=quantity["unit_required"])
     )
     properties: dict[str, Any] = {
         "value": value_schema,
@@ -295,8 +295,8 @@ def build_schema(project: dict[str, Any], profile: str) -> dict[str, Any]:
     validate_project(project)
     if profile not in PROFILES:
         raise ValueError(f"profile must be one of: {', '.join(PROFILES)}")
-    field_names = [field["name"] for field in project["core_fields"]]
-    object_required = ["id", "fields"]
+    quantity_names = [quantity["name"] for quantity in project["quantities"]]
+    object_required = ["id", "quantities"]
     if profile == "evidence":
         object_required.append("id_evidence")
     return {
@@ -325,13 +325,13 @@ def build_schema(project: dict[str, Any], profile: str) -> dict[str, Any]:
                         "minItems": 1,
                         "items": {"$ref": "#/$defs/identity_evidence"},
                     },
-                    "fields": {
+                    "quantities": {
                         "type": "object",
                         "additionalProperties": False,
-                        "required": field_names,
+                        "required": quantity_names,
                         "properties": {
-                            field["name"]: field_value_schema(field, profile=profile)
-                            for field in project["core_fields"]
+                            quantity["name"]: quantity_value_schema(quantity, profile=profile)
+                            for quantity in project["quantities"]
                         },
                     },
                 },
@@ -342,7 +342,7 @@ def build_schema(project: dict[str, Any], profile: str) -> dict[str, Any]:
             "project_id": project["project_id"],
             "entity": project["entity"],
             "profile": profile,
-            "core_fields": project["core_fields"],
+            "quantities": project["quantities"],
             "storage": project["storage"],
         },
     }
@@ -350,17 +350,17 @@ def build_schema(project: dict[str, Any], profile: str) -> dict[str, Any]:
 
 def build_rules(project: dict[str, Any]) -> str:
     validate_project(project)
-    field_lines: list[str] = []
-    for field in project["core_fields"]:
-        unit = "unit required" if field["unit_required"] else "no unit required"
-        if field_evidence_mode(field) == "semantic":
-            values = " / ".join(field["allowed_values"])
+    quantity_lines: list[str] = []
+    for quantity in project["quantities"]:
+        unit = "unit required" if quantity["unit_required"] else "no unit required"
+        if quantity_evidence_mode(quantity) == "semantic":
+            values = " / ".join(quantity["allowed_values"])
             evidence = f"semantic classification; allowed values: {values}"
         else:
             evidence = "literal-value evidence"
-        field_lines.append(
-            f"- `{field['name']}`: {field['description']}"
-            f" ({field['value_type']}; {unit}; {evidence})"
+        quantity_lines.append(
+            f"- `{quantity['name']}`: {quantity['description']}"
+            f" ({quantity['type']}; {unit}; {evidence})"
         )
     lines = [
         f"# {project['project_id']} extraction rules",
@@ -383,25 +383,25 @@ def build_rules(project: dict[str, Any]) -> str:
         "",
         *([f"- {item}" for item in project["exclusion_rules"]] or ["- No additional exclusions."]),
         "",
-        "## Identity field",
+        "## Identity",
         "",
         "Copy a visible `id` directly from this paper. It is a paper-local ID, not a cross-paper canonical ID.",
         "Do not query external catalogs, merge aliases, or decide whether a record in another paper is the same scientific object.",
         "",
-        "## Core fields",
+        "## Quantities",
         "",
-        *field_lines,
+        *quantity_lines,
         "",
-        "Every record must preserve all field keys above. Use `null` when the paper does not report a field.",
+        "Every record must preserve all quantity keys above. Use `null` when the paper does not report a quantity.",
         "Do not calculate, convert, complete, or guess missing values.",
         "",
         "## Source evidence",
         "",
-        "Evidence-profile output must provide LaTeX line numbers and source excerpts separately for identity and every non-null field.",
-        "Each `quote` is an exact substring of its cited lines. Literal fields preserve printed notation in `raw_value`;",
+        "Evidence-profile output must provide LaTeX line numbers and source excerpts separately for identity and every non-null quantity.",
+        "Each `quote` is an exact substring of its cited lines. Literal quantities preserve printed notation in `raw_value`;",
         "when a unit is required, preserve its source notation in `raw_unit` in the same or a separate evidence item.",
         "Structured `value` and `unit` may use normalized forms required by the contract and need not appear verbatim in LaTeX.",
-        "Semantic fields use `support` evidence. The source must support the classification but need not contain the normalized enum label.",
+        "Semantic quantities use `support` evidence. The source must support the classification but need not contain the normalized enum label.",
         "",
         "## Data-layer boundary",
         "",

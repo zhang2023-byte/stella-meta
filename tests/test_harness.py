@@ -139,7 +139,7 @@ def generic_document(*, evidence: bool = True, paper_id: str = PAPER_ID) -> dict
     item = {
         "id": "Record-A",
         "id_evidence": [locator],
-        "fields": {
+        "quantities": {
             "secondary_measurement": None,
             "reported_measurement": measurement,
             "quality_label": quality,
@@ -166,7 +166,7 @@ def materials_document() -> dict:
             {
                 "id": "M-1",
                 "id_evidence": [locator],
-                "fields": {
+                "quantities": {
                     "ionic_conductivity": {
                         "value": 0.002,
                         "unit": "S/cm",
@@ -249,8 +249,8 @@ class HarnessTest(unittest.TestCase):
             self.assertTrue((bundle / "input/lines/sections/results.tex.lines.txt").is_file())
         return bundle
 
-    def put_prediction(self, bundle: Path, document: dict) -> Path:
-        return write_json(bundle / "output/prediction.json", document)
+    def put_extraction(self, bundle: Path, document: dict) -> Path:
+        return write_json(bundle / "output/extraction.json", document)
 
     def put_gold(self, project: Path, document: dict) -> Path:
         return write_json(project / "benchmark/private/gold.json", document)
@@ -272,19 +272,19 @@ class HarnessTest(unittest.TestCase):
             }
             self.assertEqual(basic_inputs, evidence_inputs)
             document = generic_document(evidence=False)
-            self.put_prediction(basic, document)
+            self.put_extraction(basic, document)
             bad_evidence = generic_document()
-            bad_evidence["objects"][0]["fields"]["reported_measurement"]["evidence"][0][
+            bad_evidence["objects"][0]["quantities"]["reported_measurement"]["evidence"][0][
                 "raw_value"
             ] = "99"
-            self.put_prediction(evidence, bad_evidence)
+            self.put_extraction(evidence, bad_evidence)
             self.assertEqual(check.check_bundle(basic)["report"]["status"], "valid")
             first = check.check_bundle(evidence)["report"]
             self.assertEqual(first["status"], "evidence_incomplete")
             self.assertTrue(first["l0"]["artifact_valid"])
             self.assertFalse(first["l0"]["evidence_complete"])
             self.assertTrue(first["repair"]["available"])
-            self.put_prediction(evidence, generic_document())
+            self.put_extraction(evidence, generic_document())
             second = check.check_bundle(evidence)["report"]
             self.assertEqual(second["status"], "valid")
             self.assertTrue((evidence / "attempts/attempt-01/report.json").is_file())
@@ -306,15 +306,15 @@ class HarnessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             project = self.set_up_project(temporary)
             bundle = self.bundle(project, run_id="mutated", profile="evidence")
-            self.put_prediction(bundle, generic_document())
+            self.put_extraction(bundle, generic_document())
             (bundle / "input/source/sections/results.tex").write_text("mutated", encoding="utf-8")
             report = check.check_bundle(bundle)["report"]
             self.assertFalse(report["l0"]["input_integrity"])
             outside = write_json(Path(temporary) / "outside.json", {})
-            with self.assertRaisesRegex(ValueError, "prediction path"):
-                check.check_bundle(bundle, prediction=outside)
+            with self.assertRaisesRegex(ValueError, "extraction path"):
+                check.check_bundle(bundle, extraction=outside)
             basic = self.bundle(project, run_id="basic-no-promote", profile="basic")
-            self.put_prediction(basic, generic_document(evidence=False))
+            self.put_extraction(basic, generic_document(evidence=False))
             with self.assertRaisesRegex(ValueError, "evidence-profile"):
                 check.check_bundle(basic, promote=True, project_root=project)
 
@@ -375,7 +375,7 @@ class HarnessTest(unittest.TestCase):
             bundle = self.bundle(project, run_id="metadata", profile="basic")
             self.assertFalse((bundle / "input/source/.DS_Store").exists())
             (bundle / "input/.DS_Store").write_bytes(b"finder")
-            self.put_prediction(bundle, generic_document(evidence=False))
+            self.put_extraction(bundle, generic_document(evidence=False))
             self.assertEqual(check.check_bundle(bundle)["report"]["status"], "valid")
 
         with tempfile.TemporaryDirectory() as temporary:
@@ -403,16 +403,16 @@ class HarnessTest(unittest.TestCase):
                     bundle = self.bundle(project, run_id=f"strict-{label}", profile="evidence")
                     document = generic_document()
                     document["objects"][0]["id_evidence"][0]["quote"] = quote
-                    self.put_prediction(bundle, document)
+                    self.put_extraction(bundle, document)
                     report = check.check_bundle(bundle)["report"]
                     self.assertEqual(report["status"], "evidence_incomplete")
                     self.assertTrue(any("exact substring" in error for error in report["errors"]))
 
             bundle = self.bundle(project, run_id="strict-unit", profile="evidence")
             document = generic_document()
-            field_evidence = document["objects"][0]["fields"]["reported_measurement"]["evidence"][0]
+            field_evidence = document["objects"][0]["quantities"]["reported_measurement"]["evidence"][0]
             field_evidence["quote"] = GENERIC_LINES[1].replace("unit-x", "unit x")
-            self.put_prediction(bundle, document)
+            self.put_extraction(bundle, document)
             report = check.check_bundle(bundle)["report"]
             self.assertEqual(report["status"], "evidence_incomplete")
             self.assertTrue(any("exact substring" in error for error in report["errors"]))
@@ -425,7 +425,7 @@ class HarnessTest(unittest.TestCase):
             identity = document["objects"][0]["id_evidence"][0]
             identity["end_line"] = 2
             identity["quote"] = GENERIC_LINES[0] + "\n" + GENERIC_LINES[1]
-            self.put_prediction(bundle, document)
+            self.put_extraction(bundle, document)
             self.assertEqual(check.check_bundle(bundle)["report"]["status"], "valid")
 
     def test_literal_evidence_separates_normalized_value_from_latex_printing(self) -> None:
@@ -433,7 +433,7 @@ class HarnessTest(unittest.TestCase):
             project = self.set_up_project(temporary)
             bundle = self.bundle(project, run_id="latex-printing", profile="evidence")
             document = generic_document()
-            document["objects"][0]["fields"]["reported_measurement"] = {
+            document["objects"][0]["quantities"]["reported_measurement"] = {
                 "value": -53.63,
                 "unit": "km/s",
                 "evidence": [
@@ -457,10 +457,10 @@ class HarnessTest(unittest.TestCase):
                     },
                 ],
             }
-            self.put_prediction(bundle, document)
+            self.put_extraction(bundle, document)
             report = check.check_bundle(bundle)["report"]
             self.assertEqual(report["status"], "valid")
-            self.assertEqual(report["accepted_fields"]["Record-A"], [
+            self.assertEqual(report["accepted_quantities"]["Record-A"], [
                 "reported_measurement",
                 "quality_label",
             ])
@@ -470,7 +470,7 @@ class HarnessTest(unittest.TestCase):
             project = self.set_up_project(temporary)
             project_payload = json.loads((project / "project.json").read_text(encoding="utf-8"))
             quality = next(
-                field for field in project_payload["core_fields"] if field["name"] == "quality_label"
+                quantity for quantity in project_payload["quantities"] if quantity["name"] == "quality_label"
             )
             quality["description"] = "A normalized assessment derived from the paper wording"
             quality["evidence_mode"] = "semantic"
@@ -479,7 +479,7 @@ class HarnessTest(unittest.TestCase):
             build_contract.generate_contract(project)
             bundle = self.bundle(project, run_id="semantic-enum", profile="evidence")
             document = generic_document()
-            document["objects"][0]["fields"]["quality_label"] = {
+            document["objects"][0]["quantities"]["quality_label"] = {
                 "value": "likely_unbound",
                 "evidence": [
                     {
@@ -492,14 +492,14 @@ class HarnessTest(unittest.TestCase):
                     }
                 ],
             }
-            self.put_prediction(bundle, document)
+            self.put_extraction(bundle, document)
             report = check.check_bundle(bundle)["report"]
             self.assertEqual(report["status"], "valid")
             self.assertNotIn("likely_unbound", GENERIC_LINES[6])
 
             invalid_bundle = self.bundle(project, run_id="semantic-bad-enum", profile="evidence")
-            document["objects"][0]["fields"]["quality_label"]["value"] = "maybe"
-            self.put_prediction(invalid_bundle, document)
+            document["objects"][0]["quantities"]["quality_label"]["value"] = "maybe"
+            self.put_extraction(invalid_bundle, document)
             invalid = check.check_bundle(invalid_bundle)["report"]
             self.assertEqual(invalid["status"], "invalid")
             self.assertFalse(invalid["l0"]["artifact_valid"])
@@ -508,11 +508,11 @@ class HarnessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             project = self.set_up_project(temporary)
             bundle = self.bundle(project, run_id="empty", profile="evidence")
-            self.put_prediction(bundle, {"paper_id": PAPER_ID, "objects": []})
+            self.put_extraction(bundle, {"paper_id": PAPER_ID, "objects": []})
             report = check.check_bundle(bundle)["report"]
             self.assertEqual(report["status"], "valid")
             self.assertEqual(report["l0"]["evidence_status"], "not_applicable_empty")
-            self.assertEqual(report["evidence_counts"]["field_values"], 0)
+            self.assertEqual(report["evidence_counts"]["quantity_values"], 0)
 
     def test_check_is_idempotent_and_repair_cannot_change_science(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -520,23 +520,23 @@ class HarnessTest(unittest.TestCase):
             bundle = self.bundle(project, run_id="bounded-repair", profile="evidence")
             self.assertEqual(json.loads((bundle / "run.json").read_text())["max_attempts"], 2)
             document = generic_document()
-            document["objects"][0]["fields"]["reported_measurement"]["evidence"][0][
+            document["objects"][0]["quantities"]["reported_measurement"]["evidence"][0][
                 "raw_value"
             ] = "99"
-            self.put_prediction(bundle, document)
+            self.put_extraction(bundle, document)
             first = check.check_bundle(bundle)["report"]
             repeated = check.check_bundle(bundle)["report"]
             self.assertEqual(first, repeated)
             self.assertEqual(len(list((bundle / "attempts").glob("attempt-*"))), 1)
 
             drifted = generic_document()
-            drifted["objects"][0]["fields"]["reported_measurement"]["value"] = 13.0
-            self.put_prediction(bundle, drifted)
+            drifted["objects"][0]["quantities"]["reported_measurement"]["value"] = 13.0
+            self.put_extraction(bundle, drifted)
             with self.assertRaisesRegex(ValueError, "changed scientific content"):
                 check.check_bundle(bundle)
             self.assertEqual(len(list((bundle / "attempts").glob("attempt-*"))), 1)
 
-            self.put_prediction(bundle, generic_document())
+            self.put_extraction(bundle, generic_document())
             repaired = check.check_bundle(bundle)["report"]
             self.assertEqual(repaired["status"], "valid")
             self.assertFalse(repaired["repair"]["available"])
@@ -546,7 +546,7 @@ class HarnessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             project = self.set_up_project(temporary)
             bundle = self.bundle(project, run_id="scored", profile="evidence")
-            prediction = self.put_prediction(bundle, generic_document())
+            extraction = self.put_extraction(bundle, generic_document())
             gold = self.put_gold(project, generic_document())
             result = check.check_bundle(bundle, promote=True, project_root=project)
             self.assertEqual(
@@ -561,19 +561,19 @@ class HarnessTest(unittest.TestCase):
             self.assertEqual(contribution["local_id"], "Record-A")
             self.assertEqual(contribution["record"], generic_document()["objects"][0])
             self.assertEqual(list((project / "data/objects").iterdir()), [])
-            card, details = score.score_documents(bundle, prediction, gold)
+            card, details = score.score_documents(bundle, extraction, gold)
             self.assertEqual(card["l1"]["f1"], 1.0)
-            self.assertEqual(card["l2"]["micro"]["gold_field_count"], 2)
+            self.assertEqual(card["l2"]["micro"]["gold_quantity_count"], 2)
             self.assertEqual(card["l2"]["micro"]["coverage"], 1.0)
-            self.assertIsNone(card["l2"]["per_field"]["secondary_measurement"]["coverage"])
-            self.assertEqual(details["ai_only_fields"], [])
+            self.assertIsNone(card["l2"]["per_quantity"]["secondary_measurement"]["coverage"])
+            self.assertEqual(details["ai_only_quantities"], [])
             self.assertNotIn("composite", card)
 
     def test_cross_paper_exact_id_is_reported_without_merging(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             project = self.set_up_project(temporary)
             first = self.bundle(project, run_id="first-paper", profile="evidence")
-            self.put_prediction(first, generic_document())
+            self.put_extraction(first, generic_document())
             first_result = check.check_bundle(first, promote=True, project_root=project)
             self.assertEqual(first_result["potential_duplicates"], [])
 
@@ -584,7 +584,7 @@ class HarnessTest(unittest.TestCase):
                 profile="evidence",
                 paper_id=second_paper,
             )
-            self.put_prediction(second, generic_document(paper_id=second_paper))
+            self.put_extraction(second, generic_document(paper_id=second_paper))
             second_result = check.check_bundle(second, promote=True, project_root=project)
 
             self.assertEqual(
@@ -610,11 +610,11 @@ class HarnessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             project = self.set_up_project(temporary)
             bundle = self.bundle(project, run_id="immutable", profile="evidence")
-            self.put_prediction(bundle, generic_document())
+            self.put_extraction(bundle, generic_document())
             result = check.check_bundle(bundle, promote=True, project_root=project)
             contribution_path = project / result["promoted"][0]
             contribution = json.loads(contribution_path.read_text(encoding="utf-8"))
-            contribution["record"]["fields"]["quality_label"]["value"] = "changed"
+            contribution["record"]["quantities"]["quality_label"]["value"] = "changed"
             write_json(contribution_path, contribution)
 
             with self.assertRaisesRegex(ValueError, "different contribution"):
@@ -625,24 +625,24 @@ class HarnessTest(unittest.TestCase):
             project = self.set_up_project(temporary)
             bundle = self.bundle(project, run_id="partial", profile="evidence")
             document = generic_document()
-            evidence = document["objects"][0]["fields"]["reported_measurement"]["evidence"][0]
+            evidence = document["objects"][0]["quantities"]["reported_measurement"]["evidence"][0]
             evidence["quote"] = GENERIC_LINES[0]
             evidence["start_line"] = 1
             evidence["end_line"] = 1
-            prediction = self.put_prediction(bundle, document)
+            extraction = self.put_extraction(bundle, document)
             gold = self.put_gold(project, generic_document())
-            card, _ = score.score_documents(bundle, prediction, gold)
+            card, _ = score.score_documents(bundle, extraction, gold)
             self.assertEqual(card["l1"]["f1"], 1.0)
             self.assertEqual(card["l2"]["micro"]["coverage"], 0.5)
-            self.assertEqual(card["l2"]["per_field"]["quality_label"]["coverage"], 1.0)
-            self.assertEqual(card["l2"]["per_field"]["reported_measurement"]["coverage"], 0.0)
+            self.assertEqual(card["l2"]["per_quantity"]["quality_label"]["coverage"], 1.0)
+            self.assertEqual(card["l2"]["per_quantity"]["reported_measurement"]["coverage"], 0.0)
 
     def test_ai_only_field_is_visible(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             project = self.set_up_project(temporary)
             bundle = self.bundle(project, run_id="ai-only", profile="evidence")
             document = generic_document()
-            document["objects"][0]["fields"]["secondary_measurement"] = {
+            document["objects"][0]["quantities"]["secondary_measurement"] = {
                 "value": 9.0,
                 "unit": "unit-y",
                 "evidence": [
@@ -658,39 +658,39 @@ class HarnessTest(unittest.TestCase):
                     }
                 ],
             }
-            prediction = self.put_prediction(bundle, document)
+            extraction = self.put_extraction(bundle, document)
             gold = self.put_gold(project, generic_document())
-            card, details = score.score_documents(bundle, prediction, gold)
+            card, details = score.score_documents(bundle, extraction, gold)
             self.assertEqual(card["l2"]["micro"]["ai_only_count"], 1)
             self.assertEqual(
-                details["ai_only_fields"],
-                [{"id": "Record-A", "field": "secondary_measurement"}],
+                details["ai_only_quantities"],
+                [{"id": "Record-A", "quantity": "secondary_measurement"}],
             )
 
     def test_materials_contract_uses_the_same_engine(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             project = self.set_up_project(temporary, demo="demo-materials")
             bundle = self.bundle(project, run_id="materials", profile="evidence", materials=True)
-            prediction = self.put_prediction(bundle, materials_document())
+            extraction = self.put_extraction(bundle, materials_document())
             gold = self.put_gold(project, materials_document())
             self.assertEqual(check.check_bundle(bundle)["report"]["status"], "valid")
-            card, _ = score.score_documents(bundle, prediction, gold)
+            card, _ = score.score_documents(bundle, extraction, gold)
             self.assertEqual(card["l2"]["micro"]["strict_agreement"], 1.0)
 
     def test_score_refuses_overwrite_and_keeps_details_private(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             project = self.set_up_project(temporary)
             bundle = self.bundle(project, run_id="private", profile="evidence")
-            prediction = self.put_prediction(bundle, generic_document())
+            extraction = self.put_extraction(bundle, generic_document())
             gold = self.put_gold(project, generic_document())
             output = Path(temporary) / "score.json"
-            score.write_score(bundle, prediction, gold, output)
+            score.write_score(bundle, extraction, gold, output)
             with self.assertRaisesRegex(ValueError, "overwrite"):
-                score.write_score(bundle, prediction, gold, output)
+                score.write_score(bundle, extraction, gold, output)
             with self.assertRaisesRegex(ValueError, "gold directory"):
                 score.write_score(
                     bundle,
-                    prediction,
+                    extraction,
                     gold,
                     Path(temporary) / "second-score.json",
                     details_output=Path(temporary) / "leaked.json",
@@ -734,7 +734,7 @@ class HarnessTest(unittest.TestCase):
                 text=True,
             )
             bundle = target / "runs" / PAPER_ID / "standalone"
-            write_json(bundle / "output/prediction.json", generic_document())
+            write_json(bundle / "output/extraction.json", generic_document())
             for command in (
                 [sys.executable, "scripts/check.py", "--bundle", str(bundle)],
                 [
@@ -742,8 +742,8 @@ class HarnessTest(unittest.TestCase):
                     "scripts/score.py",
                     "--bundle",
                     str(bundle),
-                    "--prediction",
-                    str(bundle / "output/prediction.json"),
+                    "--extraction",
+                    str(bundle / "output/extraction.json"),
                     "--gold",
                     str(gold),
                     "--output",

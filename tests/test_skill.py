@@ -142,8 +142,8 @@ class SkillStructureTest(unittest.TestCase):
         self.assertLess(congratulations, extensions)
         self.assertLess(extensions, stop)
         self.assertIn("data/contributions/*/*.json", extraction)
-        self.assertIn("non-null core-field values with units", extraction)
-        self.assertIn("per-field non-null coverage", extraction)
+        self.assertIn("non-null quantity values with units", extraction)
+        self.assertIn("per-quantity non-null coverage", extraction)
         self.assertIn("Expand literature coverage", extraction)
         self.assertIn("Design cross-paper entity resolution with AI", extraction)
         self.assertIn("Build a domain benchmark", extraction)
@@ -152,7 +152,7 @@ class SkillStructureTest(unittest.TestCase):
         self.assertIn("These are invitations, not actions", extraction)
         self.assertIn("If no contribution was saved", extraction)
 
-    def test_no_paper_prediction_or_gold_assets_remain(self) -> None:
+    def test_no_paper_extraction_or_gold_assets_remain(self) -> None:
         files = [
             path.relative_to(ROOT).as_posix()
             for path in (ROOT / "assets").rglob("*")
@@ -181,22 +181,24 @@ class SkillStructureTest(unittest.TestCase):
         self.assertEqual(set(re.findall(r"\{\{[A-Z_]+\}\}", launch)), {"{{BUNDLE_PATH}}"})
         self.assertEqual(
             set(re.findall(r"\{\{[A-Z_]+\}\}", basic)),
-            {"{{PAPER_ID}}", "{{QUESTION}}", "{{FIELD_NAMES}}"},
+            {"{{PAPER_ID}}", "{{QUESTION}}", "{{QUANTITY_NAMES}}"},
         )
         self.assertEqual(
             set(re.findall(r"\{\{[A-Z_]+\}\}", evidence)),
-            {"{{PAPER_ID}}", "{{QUESTION}}", "{{FIELD_NAMES}}"},
+            {"{{PAPER_ID}}", "{{QUESTION}}", "{{QUANTITY_NAMES}}"},
         )
         self.assertEqual(set(re.findall(r"\{\{[A-Z_]+\}\}", repair)), {"{{BUNDLE_PATH}}"})
         self.assertIn("continuous exact substring", evidence)
         self.assertIn("Do not translate, paraphrase, or normalize", evidence)
         self.assertIn("repair.allowed_paths", repair)
 
-    def test_projects_use_core_fields_and_no_legacy_core_shape(self) -> None:
+    def test_projects_use_quantities_and_no_legacy_field_shape(self) -> None:
         for path in (ROOT / "assets").glob("*/project.json"):
             project = json.loads(path.read_text(encoding="utf-8"))
-            self.assertIn("core_fields", project)
+            self.assertIn("quantities", project)
+            self.assertNotIn("core_fields", project)
             self.assertNotIn("core_field", project)
+            self.assertEqual(project["identity"], {"policy": "exact"})
             self.assertEqual(project["storage"]["root"], "data/contributions")
             self.assertEqual(project["storage"]["object_catalog_root"], "data/objects")
         for path in (ROOT / "assets").rglob("*.json"):
@@ -204,8 +206,8 @@ class SkillStructureTest(unittest.TestCase):
                 continue
             document = json.loads(path.read_text(encoding="utf-8"))
             for item in document.get("objects", []):
-                self.assertIn("fields", item)
-                self.assertNotIn("core", item)
+                self.assertIn("quantities", item)
+                self.assertNotIn("fields", item)
 
     def test_blank_template_has_no_domain_seed(self) -> None:
         text = (ROOT / "assets/blank-project/project.json").read_text(encoding="utf-8").lower()

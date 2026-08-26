@@ -10,23 +10,8 @@
     "Exclude measurements below 1e-3 S/cm or made only at elevated temperature."
   ],
   "identity": {
-    "field": "id",
     "policy": "exact"
   },
-  "core_fields": [
-    {
-      "name": "ionic_conductivity",
-      "description": "The room-temperature ionic conductivity printed for the sample",
-      "value_type": "number",
-      "unit_required": true
-    },
-    {
-      "name": "measurement_temperature",
-      "description": "The temperature description attached to the measurement",
-      "value_type": "string",
-      "unit_required": false
-    }
-  ],
   "evidence": {
     "source_kind": "latex_line"
   },
@@ -37,6 +22,20 @@
   },
   "benchmark": {
     "identity_match": "exact",
-    "field_comparison": "strict"
-  }
+    "quantity_comparison": "strict"
+  },
+  "quantities": [
+    {
+      "name": "ionic_conductivity",
+      "description": "The room-temperature ionic conductivity printed for the sample",
+      "type": "number",
+      "unit_required": true
+    },
+    {
+      "name": "measurement_temperature",
+      "description": "The temperature description attached to the measurement",
+      "type": "string",
+      "unit_required": false
+    }
+  ]
 }

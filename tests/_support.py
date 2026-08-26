@@ -26,24 +26,24 @@ GENERIC_PROJECT = {
     "exclusion_rules": [
         "Exclude discussed observations that the paper does not mark as accepted."
     ],
-    "identity": {"field": "id", "policy": "exact"},
-    "core_fields": [
+    "identity": {"policy": "exact"},
+    "quantities": [
         {
             "name": "secondary_measurement",
             "description": "A secondary measurement printed by the paper",
-            "value_type": "number",
+            "type": "number",
             "unit_required": True,
         },
         {
             "name": "reported_measurement",
             "description": "The primary measurement printed by the paper",
-            "value_type": "number",
+            "type": "number",
             "unit_required": True,
         },
         {
             "name": "quality_label",
             "description": "The quality label printed by the paper",
-            "value_type": "string",
+            "type": "string",
             "unit_required": False,
         },
     ],
@@ -53,7 +53,7 @@ GENERIC_PROJECT = {
         "root": "data/contributions",
         "object_catalog_root": "data/objects",
     },
-    "benchmark": {"identity_match": "exact", "field_comparison": "strict"},
+    "benchmark": {"identity_match": "exact", "quantity_comparison": "strict"},
 }
 
 

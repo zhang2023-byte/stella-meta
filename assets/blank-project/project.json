@@ -9,10 +9,8 @@
     "Describe a tempting near-match that must stay outside the dataset."
   ],
   "identity": {
-    "field": "id",
     "policy": "exact"
   },
-  "core_fields": [],
   "evidence": {
     "source_kind": "latex_line"
   },
@@ -23,6 +21,7 @@
   },
   "benchmark": {
     "identity_match": "exact",
-    "field_comparison": "strict"
-  }
+    "quantity_comparison": "strict"
+  },
+  "quantities": []
 }

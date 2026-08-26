@@ -32,7 +32,7 @@ def generate_contract(project_root: Path) -> dict[str, Any]:
         "status": "ready",
         "project_root": str(project_root),
         "project_id": project["project_id"],
-        "core_fields": [field["name"] for field in project["core_fields"]],
+        "quantities": [quantity["name"] for quantity in project["quantities"]],
         "generated": ["schema.basic.json", "schema.evidence.json", "rules.md"],
     }
 

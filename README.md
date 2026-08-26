@@ -2,7 +2,7 @@
 
 **Install this repository as a local agent skill, then build a minimal scientific-data harness for your own research domain, step by step.**
 
-Stella Meta is a small, independent meta-teaching skill distilled from the methods developed in [Stella HVS](https://github.com/zhang2023-byte/stella-hvs). It turns a domain expert's scientific question into a traceable, multi-field, AI-ready literature data workflow without depending on the parent repository.
+Stella Meta is a small, independent meta-teaching skill distilled from the methods developed in [Stella HVS](https://github.com/zhang2023-byte/stella-hvs). It turns a domain expert's scientific question into a traceable, multi-quantity, AI-ready literature data workflow without depending on the parent repository.
 
 ## Install the skill
 
@@ -24,13 +24,13 @@ for my own research domain. Start with Stage A only.
 
 This repository follows the [Agent Skills format](https://agentskills.io): `SKILL.md` and all supporting scripts, references, and assets live at the repository root. A compatible agent should use its own local skill installation and discovery mechanism, then invoke `stella-meta` by name.
 
-The skill will guide you through the scientific contract before creating anything. You remain responsible for inclusion rules, exclusion rules, field meanings, literature selection, and other scientific judgments.
+The skill will guide you through the scientific contract before creating anything. You remain responsible for inclusion rules, exclusion rules, quantity meanings, literature selection, and other scientific judgments.
 
 ## The three stages
 
 | Stage | Purpose | Required gate |
 | --- | --- | --- |
-| **A. Construct** | Build the repository, scientific contract, schemas, rules, fixed prompts, validation, and scoring tools offline. | Confirm the complete scientific question and field definitions. |
+| **A. Construct** | Build the repository, scientific contract, schemas, rules, fixed prompts, validation, and scoring tools offline. | Confirm the complete scientific question and quantity definitions. |
 | **B. Acquire** | Search and archive versioned arXiv sources with provenance. | Provide the date range, then confirm the proposed queries and papers. |
 | **C. Extract** | Run isolated one-paper extractions, validate direct evidence, and save traceable paper contributions. | Select archived papers and choose the evidence profile. |
 
@@ -44,7 +44,7 @@ Each stage stops at its own boundary. Constructing the harness does not authoriz
 - versioned literature provenance and one-paper run isolation;
 - deterministic validation and evidence checks;
 - paper-level contributions that remain separate until a later, reviewed entity-resolution workflow;
-- optional L0 delivery, L1 object-discovery, and L2 field-accuracy benchmarking.
+- optional L0 delivery, L1 object-discovery, and L2 quantity-accuracy benchmarking.
 
 The result is intentionally minimal: small enough to inspect, strict enough to reproduce, and structured so that you can expand literature coverage or build a domain benchmark later.
 

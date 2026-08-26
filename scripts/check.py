@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate one prediction, preserve the attempt, and optionally promote it."""
+"""Validate one extraction, preserve the attempt, and optionally promote it."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from _validation import find_project_root, read_run, validate_artifact
 
 
 REPAIR_PATH_RE = re.compile(
-    r"^objects\[(?P<object>\d+)\](?:\.id_evidence|\.fields\.(?P<field>[a-z][a-z0-9_]*)\.evidence)$"
+    r"^objects\[(?P<object>\d+)\](?:\.id_evidence|\.quantities\.(?P<quantity>[a-z][a-z0-9_]*)\.evidence)$"
 )
 
 
@@ -25,16 +25,16 @@ def attempt_directories(bundle: Path) -> list[Path]:
     return sorted(path for path in (bundle / "attempts").glob("attempt-*") if path.is_dir())
 
 
-def latest_matching_report(bundle: Path, prediction: Path) -> dict[str, Any] | None:
-    if not prediction.is_file():
+def latest_matching_report(bundle: Path, extraction: Path) -> dict[str, Any] | None:
+    if not extraction.is_file():
         return None
-    digest = sha256_file(prediction)
+    digest = sha256_file(extraction)
     for directory in reversed(attempt_directories(bundle)):
         report_path = directory / "report.json"
         if not report_path.is_file():
             continue
         report = read_json(report_path)
-        if report.get("prediction_sha256") == digest:
+        if report.get("extraction_sha256") == digest:
             return report
     return None
 
@@ -53,14 +53,14 @@ def masked_for_repair(document: Any, allowed_paths: list[str]) -> Any:
         item = masked["objects"][object_index]
         if not isinstance(item, dict):
             raise ValueError(f"repair path no longer exists: {path}")
-        field = match.group("field")
-        if field is None:
+        quantity = match.group("quantity")
+        if quantity is None:
             if "id_evidence" not in item:
                 raise ValueError(f"repair path no longer exists: {path}")
             item["id_evidence"] = "<repairable-evidence>"
             continue
-        fields = item.get("fields")
-        value = fields.get(field) if isinstance(fields, dict) else None
+        quantities = item.get("quantities")
+        value = quantities.get(quantity) if isinstance(quantities, dict) else None
         if not isinstance(value, dict) or "evidence" not in value:
             raise ValueError(f"repair path no longer exists: {path}")
         value["evidence"] = "<repairable-evidence>"
@@ -68,26 +68,26 @@ def masked_for_repair(document: Any, allowed_paths: list[str]) -> Any:
 
 
 def verify_repair_drift(
-    previous_prediction: Any,
-    prediction: Any,
+    previous_extraction: Any,
+    extraction: Any,
     allowed_paths: list[str],
 ) -> None:
-    if masked_for_repair(previous_prediction, allowed_paths) != masked_for_repair(
-        prediction, allowed_paths
+    if masked_for_repair(previous_extraction, allowed_paths) != masked_for_repair(
+        extraction, allowed_paths
     ):
         raise ValueError(
             "repair changed scientific content or evidence outside the permitted error paths"
         )
 
 
-def record_attempt(bundle: Path, prediction: Path) -> dict[str, Any]:
+def record_attempt(bundle: Path, extraction: Path) -> dict[str, Any]:
     run = read_run(bundle)
     existing = attempt_directories(bundle)
     if len(existing) >= run["max_attempts"]:
         raise ValueError(
             f"attempt budget exhausted for {run['run_id']}: maximum {run['max_attempts']} attempt(s)"
         )
-    validation = validate_artifact(bundle, prediction, verify_inputs=True)
+    validation = validate_artifact(bundle, extraction, verify_inputs=True)
     index = len(existing) + 1
     if existing:
         previous_report = read_json(existing[-1] / "report.json")
@@ -100,26 +100,26 @@ def record_attempt(bundle: Path, prediction: Path) -> dict[str, Any]:
         ):
             raise ValueError("the previous attempt has no valid repair scope")
         verify_repair_drift(
-            read_json(existing[-1] / "prediction.json"),
+            read_json(existing[-1] / "extraction.json"),
             validation["document"],
             allowed_paths,
         )
     attempt = bundle / "attempts" / f"attempt-{index:02d}"
     attempt.mkdir(parents=False, exist_ok=False)
     digest: str | None = None
-    if prediction.is_file():
-        shutil.copy2(prediction, attempt / "prediction.json")
-        digest = sha256_file(prediction)
+    if extraction.is_file():
+        shutil.copy2(extraction, attempt / "extraction.json")
+        digest = sha256_file(extraction)
     valid = bool(validation["l0"]["promotion_ready"])
     if valid:
-        classification = "valid"
+        status = "valid"
     elif validation["l0"]["artifact_valid"] and validation["l0"]["evidence_required"]:
-        classification = "evidence_incomplete"
+        status = "evidence_incomplete"
     else:
-        classification = "invalid"
+        status = "invalid"
     attempts_remaining = run["max_attempts"] - index
     repair_available = bool(
-        classification == "evidence_incomplete"
+        status == "evidence_incomplete"
         and attempts_remaining > 0
         and validation["repairable_paths"]
     )
@@ -130,12 +130,11 @@ def record_attempt(bundle: Path, prediction: Path) -> dict[str, Any]:
         "profile": run["profile"],
         "paper_id": run["paper_id"],
         "attempt": index,
-        "prediction_sha256": digest,
-        "classification": classification,
-        "status": classification,
+        "extraction_sha256": digest,
+        "status": status,
         "l0": validation["l0"],
         "identity_ids": validation["identity_ids"],
-        "accepted_fields": validation["accepted_fields"],
+        "accepted_quantities": validation["accepted_quantities"],
         "evidence_counts": validation["evidence_counts"],
         "errors": validation["errors"],
         "artifact_errors": validation["artifact_errors"],
@@ -202,25 +201,25 @@ def potential_duplicate_hints(
     return hints
 
 
-def promote_prediction(
+def promote_extraction(
     bundle: Path,
     project_root: Path,
-    prediction: Path,
+    extraction: Path,
     report: dict[str, Any],
 ) -> dict[str, Any]:
     run = read_run(bundle)
     if run["profile"] != "evidence":
         raise ValueError("promotion requires an evidence-profile bundle")
     if report.get("status") != "valid":
-        raise ValueError("promotion requires a fully valid prediction")
+        raise ValueError("promotion requires a fully valid extraction")
     expected_root = find_project_root(bundle)
     project_root = project_root.expanduser().resolve()
     if project_root != expected_root:
         raise ValueError("project-root does not match the bundle project")
-    document = read_json(prediction)
+    document = read_json(extraction)
     objects = document.get("objects") if isinstance(document, dict) else None
     if not isinstance(objects, list):
-        raise ValueError("prediction objects are unavailable")
+        raise ValueError("extraction objects are unavailable")
 
     paper_id = run["paper_id"]
     contribution_root = project_root / "data" / "contributions"
@@ -254,31 +253,31 @@ def promote_prediction(
 def check_bundle(
     bundle: Path,
     *,
-    prediction: Path | None = None,
+    extraction: Path | None = None,
     promote: bool = False,
     project_root: Path | None = None,
 ) -> dict[str, Any]:
     bundle = bundle.expanduser().resolve()
     run = read_run(bundle)
-    expected_prediction = (bundle / run["output"]).resolve()
-    prediction = expected_prediction if prediction is None else prediction.expanduser().resolve()
-    if prediction != expected_prediction or not is_within(prediction, bundle):
-        raise ValueError("prediction path must be the bundle output/prediction.json")
+    expected_extraction = (bundle / run["output"]).resolve()
+    extraction = expected_extraction if extraction is None else extraction.expanduser().resolve()
+    if extraction != expected_extraction or not is_within(extraction, bundle):
+        raise ValueError("extraction path must be the bundle output/extraction.json")
 
-    report = latest_matching_report(bundle, prediction)
+    report = latest_matching_report(bundle, extraction)
     if report is None:
-        report = record_attempt(bundle, prediction)
+        report = record_attempt(bundle, extraction)
     else:
-        current = validate_artifact(bundle, prediction, verify_inputs=True)
+        current = validate_artifact(bundle, extraction, verify_inputs=True)
         if not current["l0"]["input_integrity"]:
             raise ValueError("frozen inputs changed after validation")
         if promote and not current["l0"]["promotion_ready"]:
-            raise ValueError("prediction is not promotion-ready")
+            raise ValueError("extraction is not promotion-ready")
     result: dict[str, Any] = {"report": report}
     if promote:
         if project_root is None:
             raise ValueError("--project-root is required with --promote")
-        promotion = promote_prediction(bundle, project_root, prediction, report)
+        promotion = promote_extraction(bundle, project_root, extraction, report)
         result.update(promotion)
     return result
 
@@ -286,7 +285,7 @@ def check_bundle(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, required=True)
-    parser.add_argument("--prediction", type=Path)
+    parser.add_argument("--extraction", type=Path)
     parser.add_argument("--promote", action="store_true")
     parser.add_argument("--project-root", type=Path)
     return parser
@@ -297,7 +296,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = check_bundle(
             args.bundle,
-            prediction=args.prediction,
+            extraction=args.extraction,
             promote=args.promote,
             project_root=args.project_root,
         )

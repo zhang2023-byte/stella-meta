@@ -16,4 +16,4 @@ The distributed `assets/demo-hvs/project.json` expresses these decisions awaitin
 
 Show the complete `project.json` to the expert and wait for confirmation. Even after selecting this case, require the user to provide the date range. Recommend keywords and arXiv categories again, show the full queries, wait for confirmation, and then wait for confirmation of the specific papers. Do not hard-code query terms, categories, dates, or paper IDs here.
 
-Keep genuine dev10 literature, gold, predictions, and scoring artifacts in a git-ignored classroom workspace, not in the distributed skill.
+Keep genuine dev10 literature, gold, extractions, and scoring artifacts in a git-ignored classroom workspace, not in the distributed skill.

@@ -15,8 +15,8 @@ except ImportError as exc:  # pragma: no cover
 
 from _common import (
     build_schema,
-    core_field_map,
-    field_evidence_mode,
+    quantity_evidence_mode,
+    quantity_map,
     is_macos_metadata_path,
     is_within,
     read_json,
@@ -42,7 +42,7 @@ def read_run(bundle: Path) -> dict[str, Any]:
         raise ValueError("bundle run.json is missing or invalid")
     if not isinstance(run.get("run_id"), str) or not run["run_id"]:
         raise ValueError("bundle run.json has no run_id")
-    if run.get("output") != "output/prediction.json":
+    if run.get("output") != "output/extraction.json":
         raise ValueError("bundle run.json contains an invalid output path")
     if not isinstance(run.get("max_attempts"), int) or run["max_attempts"] < 1:
         raise ValueError("bundle run.json contains an invalid max_attempts")
@@ -237,12 +237,12 @@ def validate_evidence(
     counts = {
         "objects": 0,
         "identity_accepted": 0,
-        "field_values": 0,
-        "field_evidence_accepted": 0,
+        "quantity_values": 0,
+        "quantity_evidence_accepted": 0,
     }
     if not isinstance(document, dict) or not isinstance(document.get("objects"), list):
         return {}, [], counts, []
-    specs = core_field_map(project)
+    specs = quantity_map(project)
     errors: list[str] = []
     accepted: dict[str, list[str]] = {}
     source_cache: dict[str, list[str]] = {}
@@ -280,25 +280,25 @@ def validate_evidence(
         else:
             counts["identity_accepted"] += 1
 
-        accepted_fields: list[str] = []
-        fields = item.get("fields") if isinstance(item.get("fields"), dict) else {}
+        accepted_quantities: list[str] = []
+        quantities = item.get("quantities") if isinstance(item.get("quantities"), dict) else {}
         for name, spec in specs.items():
-            field_value = fields.get(name)
-            if field_value is None:
+            quantity_value = quantities.get(name)
+            if quantity_value is None:
                 continue
-            counts["field_values"] += 1
-            if not isinstance(field_value, dict):
+            counts["quantity_values"] += 1
+            if not isinstance(quantity_value, dict):
                 continue
-            value = field_value.get("value")
-            unit = field_value.get("unit")
-            if not value_has_type(value, spec["value_type"]):
-                errors.append(f"objects[{object_index}].fields.{name}.value has the wrong type")
+            value = quantity_value.get("value")
+            unit = quantity_value.get("unit")
+            if not value_has_type(value, spec["type"]):
+                errors.append(f"objects[{object_index}].quantities.{name}.value has the wrong type")
                 continue
             if spec["unit_required"] and (not isinstance(unit, str) or not unit.strip()):
-                errors.append(f"objects[{object_index}].fields.{name}.unit is required")
+                errors.append(f"objects[{object_index}].quantities.{name}.unit is required")
                 continue
-            evidence_items = field_value.get("evidence") if isinstance(field_value.get("evidence"), list) else []
-            evidence_path = f"objects[{object_index}].fields.{name}.evidence"
+            evidence_items = quantity_value.get("evidence") if isinstance(quantity_value.get("evidence"), list) else []
+            evidence_path = f"objects[{object_index}].quantities.{name}.evidence"
             valid_support = False
             valid_value = False
             valid_unit = not spec["unit_required"]
@@ -315,7 +315,7 @@ def validate_evidence(
                 if not valid:
                     repairable_paths.add(evidence_path)
                     continue
-                if field_evidence_mode(spec) == "semantic":
+                if quantity_evidence_mode(spec) == "semantic":
                     valid_support = evidence.get("role") == "support" or valid_support
                     continue
                 role = evidence.get("role")
@@ -331,14 +331,14 @@ def validate_evidence(
                     valid_unit = valid_unit or raw_valid
                     if not raw_valid:
                         repairable_paths.add(evidence_path)
-            valid_field = (
+            valid_quantity = (
                 valid_support
-                if field_evidence_mode(spec) == "semantic"
+                if quantity_evidence_mode(spec) == "semantic"
                 else valid_value and valid_unit
             )
-            if not valid_field:
-                if field_evidence_mode(spec) == "semantic":
-                    errors.append(f"objects[{object_index}].fields.{name} has no valid semantic support")
+            if not valid_quantity:
+                if quantity_evidence_mode(spec) == "semantic":
+                    errors.append(f"objects[{object_index}].quantities.{name} has no valid semantic support")
                 else:
                     missing = []
                     if not valid_value:
@@ -346,27 +346,27 @@ def validate_evidence(
                     if not valid_unit:
                         missing.append("unit")
                     errors.append(
-                        f"objects[{object_index}].fields.{name} lacks valid raw "
+                        f"objects[{object_index}].quantities.{name} lacks valid raw "
                         + " and ".join(missing)
                         + " evidence"
                     )
                 repairable_paths.add(evidence_path)
             else:
-                accepted_fields.append(name)
-                counts["field_evidence_accepted"] += 1
-        accepted[identifier] = accepted_fields
+                accepted_quantities.append(name)
+                counts["quantity_evidence_accepted"] += 1
+        accepted[identifier] = accepted_quantities
     return accepted, errors, counts, sorted(repairable_paths)
 
 
-def count_field_values(document: Any, project: dict[str, Any]) -> int:
+def count_quantity_values(document: Any, project: dict[str, Any]) -> int:
     if not isinstance(document, dict) or not isinstance(document.get("objects"), list):
         return 0
-    names = set(core_field_map(project))
+    names = set(quantity_map(project))
     return sum(
         1
         for item in document["objects"]
-        if isinstance(item, dict) and isinstance(item.get("fields"), dict)
-        for name, value in item["fields"].items()
+        if isinstance(item, dict) and isinstance(item.get("quantities"), dict)
+        for name, value in item["quantities"].items()
         if name in names and value is not None
     )
 
@@ -395,17 +395,17 @@ def validate_artifact(
     binding_errors = [] if binding_valid else ["paper_id does not match the bundle"]
     document_schema_errors = schema_errors(document, schema) if document is not None else []
     if evidence_required and document is not None:
-        accepted_fields, evidence_errors, evidence_counts, repairable_paths = validate_evidence(
+        accepted_quantities, evidence_errors, evidence_counts, repairable_paths = validate_evidence(
             bundle, document, project, run["paper_id"]
         )
     else:
-        accepted_fields, evidence_errors = {}, []
+        accepted_quantities, evidence_errors = {}, []
         repairable_paths = []
         evidence_counts = {
             "objects": len(document.get("objects", [])) if isinstance(document, dict) and isinstance(document.get("objects"), list) else 0,
             "identity_accepted": 0,
-            "field_values": count_field_values(document, project),
-            "field_evidence_accepted": 0,
+            "quantity_values": count_quantity_values(document, project),
+            "quantity_evidence_accepted": 0,
         }
     artifact_errors = [
         *input_errors,
@@ -431,7 +431,7 @@ def validate_artifact(
         "document": document,
         "errors": errors,
         "identity_ids": identities,
-        "accepted_fields": accepted_fields,
+        "accepted_quantities": accepted_quantities,
         "evidence_counts": evidence_counts,
         "repairable_paths": repairable_paths,
         "artifact_errors": artifact_errors,

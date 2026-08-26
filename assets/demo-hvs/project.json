@@ -10,29 +10,8 @@
     "Exclude high radial-velocity objects without a Galactic boundness assessment."
   ],
   "identity": {
-    "field": "id",
     "policy": "exact"
   },
-  "core_fields": [
-    {
-      "name": "distance",
-      "description": "The distance printed by the paper for the included star",
-      "value_type": "number",
-      "unit_required": true
-    },
-    {
-      "name": "galactic_rest_frame_velocity",
-      "description": "The Galactic-rest-frame speed printed by the paper",
-      "value_type": "number",
-      "unit_required": true
-    },
-    {
-      "name": "unbound_probability",
-      "description": "The probability of being unbound printed by the paper",
-      "value_type": "number",
-      "unit_required": true
-    }
-  ],
   "evidence": {
     "source_kind": "latex_line"
   },
@@ -43,6 +22,26 @@
   },
   "benchmark": {
     "identity_match": "exact",
-    "field_comparison": "strict"
-  }
+    "quantity_comparison": "strict"
+  },
+  "quantities": [
+    {
+      "name": "distance",
+      "description": "The distance printed by the paper for the included star",
+      "type": "number",
+      "unit_required": true
+    },
+    {
+      "name": "galactic_rest_frame_velocity",
+      "description": "The Galactic-rest-frame speed printed by the paper",
+      "type": "number",
+      "unit_required": true
+    },
+    {
+      "name": "unbound_probability",
+      "description": "The probability of being unbound printed by the paper",
+      "type": "number",
+      "unit_required": true
+    }
+  ]
 }

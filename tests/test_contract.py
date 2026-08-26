@@ -20,14 +20,14 @@ class ContractTest(unittest.TestCase):
     def project(self) -> dict:
         return generic_project()
 
-    def test_multiple_fields_generate_two_deterministic_schemas(self) -> None:
+    def test_multiple_quantities_generate_two_deterministic_schemas(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             write_generic_project(root / "project.json")
             first = build_contract.generate_contract(root)
             snapshots = {name: (root / name).read_bytes() for name in first["generated"]}
             second = build_contract.generate_contract(root)
-            self.assertEqual(first["core_fields"], [
+            self.assertEqual(first["quantities"], [
                 "secondary_measurement",
                 "reported_measurement",
                 "quality_label",
@@ -37,33 +37,33 @@ class ContractTest(unittest.TestCase):
             evidence = json.loads((root / "schema.evidence.json").read_text(encoding="utf-8"))
             self.assertNotIn("id_evidence", basic["$defs"]["object"]["required"])
             self.assertIn("id_evidence", evidence["$defs"]["object"]["required"])
-            fields = evidence["$defs"]["object"]["properties"]["fields"]
-            self.assertEqual(set(fields["required"]), set(first["core_fields"]))
+            quantities = evidence["$defs"]["object"]["properties"]["quantities"]
+            self.assertEqual(set(quantities["required"]), set(first["quantities"]))
 
-    def test_contract_rejects_zero_duplicate_and_legacy_fields(self) -> None:
+    def test_contract_rejects_zero_duplicate_and_legacy_quantities(self) -> None:
         project = self.project()
-        project["core_fields"] = []
+        project["quantities"] = []
         with self.assertRaisesRegex(ValueError, "non-empty"):
             common.validate_project(project)
         project = self.project()
-        project["core_fields"].append(copy.deepcopy(project["core_fields"][0]))
+        project["quantities"].append(copy.deepcopy(project["quantities"][0]))
         with self.assertRaisesRegex(ValueError, "unique"):
             common.validate_project(project)
         project = self.project()
-        project["core_field"] = project["core_fields"][0]
+        project["core_field"] = project["quantities"][0]
         with self.assertRaisesRegex(ValueError, "no longer supported"):
             common.validate_project(project)
 
     def test_semantic_evidence_requires_a_string_enum(self) -> None:
         project = self.project()
-        field = project["core_fields"][2]
-        field["evidence_mode"] = "semantic"
+        quantity = project["quantities"][2]
+        quantity["evidence_mode"] = "semantic"
         with self.assertRaisesRegex(ValueError, "requires allowed_values"):
             common.validate_project(project)
-        field["allowed_values"] = ["accepted", "rejected"]
+        quantity["allowed_values"] = ["accepted", "rejected"]
         validated = common.validate_project(project)
         schema = common.build_schema(validated, "evidence")
-        quality = schema["$defs"]["object"]["properties"]["fields"]["properties"][
+        quality = schema["$defs"]["object"]["properties"]["quantities"]["properties"][
             "quality_label"
         ]
         value_schema = quality["oneOf"][1]["properties"]["value"]
@@ -71,11 +71,11 @@ class ContractTest(unittest.TestCase):
         evidence_item = quality["oneOf"][1]["properties"]["evidence"]["items"]
         self.assertEqual(evidence_item["properties"]["role"], {"const": "support"})
 
-        field["unit_required"] = True
+        quantity["unit_required"] = True
         with self.assertRaisesRegex(ValueError, "cannot require a unit"):
             common.validate_project(project)
 
-    def test_basic_allows_missing_evidence_but_keeps_fixed_nullable_fields(self) -> None:
+    def test_basic_allows_missing_evidence_but_keeps_fixed_nullable_quantities(self) -> None:
         project = self.project()
         basic = common.build_schema(project, "basic")
         evidence = common.build_schema(project, "evidence")
@@ -84,7 +84,7 @@ class ContractTest(unittest.TestCase):
             "objects": [
                 {
                     "id": "Record-A",
-                    "fields": {
+                    "quantities": {
                         "secondary_measurement": None,
                         "reported_measurement": {"value": 12.5, "unit": "unit-x"},
                         "quality_label": {"value": "verified"},
@@ -95,13 +95,13 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(list(Draft202012Validator(basic).iter_errors(document)), [])
         self.assertTrue(list(Draft202012Validator(evidence).iter_errors(document)))
         missing = copy.deepcopy(document)
-        del missing["objects"][0]["fields"]["secondary_measurement"]
+        del missing["objects"][0]["quantities"]["secondary_measurement"]
         self.assertTrue(list(Draft202012Validator(basic).iter_errors(missing)))
         unknown = copy.deepcopy(document)
-        unknown["objects"][0]["fields"]["invented"] = None
+        unknown["objects"][0]["quantities"]["invented"] = None
         self.assertTrue(list(Draft202012Validator(basic).iter_errors(unknown)))
         wrong = copy.deepcopy(document)
-        wrong["objects"][0]["fields"]["reported_measurement"]["value"] = "12.5"
+        wrong["objects"][0]["quantities"]["reported_measurement"]["value"] = "12.5"
         self.assertTrue(list(Draft202012Validator(basic).iter_errors(wrong)))
 
     def test_optional_hvs_contract_remains_valid(self) -> None:
