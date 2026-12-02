@@ -1,10 +1,11 @@
 # Stella Meta
 
-**Install this repository as a local agent skill, then build a minimal scientific-data harness for your own research domain, step by step.**
+> [!IMPORTANT]
+> **Development has ended.** Stella Meta was an early experiment in adapting the Stella HVS catalog workflow to other research domains.
+> To build a catalog from the literature in your own domain, use the [build-domain-catalog skill](https://github.com/zhang2023-byte/my-skills/tree/main/skills/build-domain-catalog).
+> For the current hypervelocity-star catalog and its source code, see [hvs-catalog](https://github.com/zhang2023-byte/hvs-catalog).
 
-Stella Meta is a small, independent meta-teaching skill distilled from the methods developed in [Stella HVS](https://github.com/zhang2023-byte/stella-hvs). It turns a domain expert's scientific question into a traceable, multi-quantity, AI-ready literature data workflow without depending on the parent repository.
-
-## Install the skill
+## Historical installation instructions
 
 Send your agent this installation prompt first:
 
